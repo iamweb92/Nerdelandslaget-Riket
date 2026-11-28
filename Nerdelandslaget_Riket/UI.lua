@@ -1172,14 +1172,14 @@ function J.PlaceTabs()
 		else t:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, -40 - (i - 1) * (32 + gap)) end
 		t:SetShown(show)
 	end
-	-- Hans's modules (the Dungeon Finder) under Riket's own tabs
+	-- Hans's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first
 	Safe("add the Nerdelandslaget suite's tabs", J.SuiteTabs)
-	local above = J.tabs[#J.tabs]
+	local left = J.tabs[1]
 	for _, t in ipairs(J.suite or {}) do
 		t:ClearAllPoints()
-		t:SetPoint("TOP", above, "BOTTOM", 0, -gap)
+		t:SetPoint("LEFT", left, "RIGHT", gap, 0)
 		t:SetShown(show)
-		above = t
+		left = t
 	end
 	if not show then J.Hide(false) end
 end
@@ -1215,9 +1215,11 @@ local function SideTab(i, spec)
 end
 
 -- Hans's addons (the Nerdelandslaget suite, which comes with Riket): each of its modules, the
--- Dungeon Finder for now, gets a tab under Riket's own that opens the module's own window. The
--- suite offers its modules to other addons in Nerdelandslaget.modules; with the suite missing
--- or off, there are no such tabs.
+-- Dungeon Finder for now, gets a tab beside Riket's NL tab that opens the module's own window.
+-- The suite offers its modules to other addons in Nerdelandslaget.modules; with the suite
+-- missing or off, there are no such tabs. The Dungeon Finder's tab wears Riket's own icon in
+-- the NL tab's style (the NL disc with Hans's role icons on it) instead of the game's.
+local SUITE_ICONS = { lfg = R.MEDIA .. "lfg128" }
 function UI.SuiteModules()
 	local suite = _G.Nerdelandslaget
 	local list = {}
@@ -1237,7 +1239,7 @@ function J.SuiteTabs()
 		if not J.suite[m.key] then
 			local label = type(m.title) == "string" and m.title or m.key
 			local t = SideTab(0, { key = "Suite" .. m.key:gsub("%W", ""), label = label,
-				icon = type(m.icon) == "string" and m.icon or "Interface\\Icons\\INV_Misc_GroupLooking", tip = m.desc })
+				icon = SUITE_ICONS[m.key] or type(m.icon) == "string" and m.icon or "Interface\\Icons\\INV_Misc_GroupLooking", tip = m.desc })
 			t.suite = m
 			t:SetScript("OnClick", function(self)
 				self:SetChecked(false)   -- (it opens a window of its own; no page of Riket's to mark)

@@ -57,6 +57,7 @@ local function Stub(name)
 		if k == "SetAttribute" then return function(self, a, v) local t = rawget(self, "attrs") or {} rawset(self, "attrs", t) t[a] = v end end
 		if k == "GetAttribute" then return function(self, a) return (rawget(self, "attrs") or {})[a] end end
 		if k == "SetChecked" then return function(self, v) self.checked = v and true or false end end
+		if k == "SetNormalTexture" then return function(self, v) self.normalTexture = v end end
 		if k == "HasFocus" then return function() return false end end
 		if k == "GetTop" or k == "GetBottom" then return function() return nil end end
 		if type(k) == "string" and k:match("^Get") then return function() return 0 end end
@@ -622,7 +623,11 @@ ok(p1 and p1[1] == "TOP" and p1[2] == host.GuildBenefitsTab and p1[3] == "BOTTOM
 	"under the window's lowest tab (GuildBenefitsTab, though GuildInfoTab comes last in its code), with the window's gap")
 ok(tP.points[1][2] == tM and tD.points[1][2] == tP, "one under the other")
 local tL = Cc.env.NLRiketTabSuitelfg
-ok(tL and tL.shown and tL.points[1][2] == tD and tL.parent == host, "Hans's Dungeon Finder gets a tab under Riket's")
+local lp = tL and tL.points[1]
+ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 17 and lp[5] == 0,
+	"Hans's Dungeon Finder gets a tab to the right of the NL tab, with the tabs' own gap")
+ok(tL.normalTexture == "Interface\\AddOns\\Nerdelandslaget_Riket\\media\\lfg128" and io.open(DIR .. "/media/lfg128.tga"),
+	"it wears Riket's own Dungeon Finder icon, not the game's silhouette: " .. tostring(tL.normalTexture))
 tL.scripts.OnClick(tL)
 ok(Cc.lfgToggled == 1 and not tL.checked and panel.shown and tM.checked, "it opens the Dungeon Finder's own window, and leaves Riket's page as it was")
 tL.scripts.OnEnter(tL)
@@ -1123,7 +1128,7 @@ if HANS then
 	Advance(30)
 	Hn.ns.UI.Open(1)
 	local hl = Hn.env.NLRiketTabSuitelfg
-	ok(type(Hn.env.Nerdelandslaget) == "table" and hl and hl.shown and hl.points[1][2] == Hn.env.NLRiketTabDiscord, "with Hans's real addon: the Dungeon Finder tab is there")
+	ok(type(Hn.env.Nerdelandslaget) == "table" and hl and hl.shown and hl.points[1][2] == Hn.env.NLRiketTabMembers, "with Hans's real addon: the Dungeon Finder tab is there, beside the NL tab")
 	local okClick, errClick = pcall(hl.scripts.OnClick, hl)
 	ok(okClick and not has(Hn.prints, "in the guild window:"), "and clicking it runs his module without errors: " .. tostring(errClick) .. " " .. tostring(Hn.prints[find(Hn.prints, "in the guild window:") or 0]))
 end
