@@ -4,6 +4,7 @@
 # GitHub release and, if the repository has the secret CF_API_TOKEN, uploads the zip to
 # CurseForge. "Run workflow" on the Actions page does the same at once, new commit or not; with
 # something written in "notes" it is a release of Riket itself, and the notes are its changelog.
+# Untick "curseforge" for a GitHub release only; a later run with it ticked uploads that zip.
 name: Xnik's suite
 
 on:
@@ -15,6 +16,11 @@ on:
         description: "A Riket release: what changed (the changelog on GitHub and CurseForge). Empty: only Xnik's suite."
         required: false
         default: ""
+      curseforge:
+        description: "Upload to CurseForge too (the zip of this run, even if the GitHub release is already there)"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -83,7 +89,11 @@ jobs:
           echo "made=true" >> "$GITHUB_OUTPUT"
 
       - name: CurseForge
-        if: steps.release.outputs.made == 'true' && env.CF_API_TOKEN != ''
+        # the daily run: with each new release; "Run workflow": when "curseforge" is ticked
+        if: >-
+          env.CF_API_TOKEN != '' && steps.build.outputs.zip != '' &&
+          ((github.event_name == 'workflow_dispatch' && inputs.curseforge) ||
+           (github.event_name != 'workflow_dispatch' && steps.release.outputs.made == 'true'))
         run: |
           if [ -n "$NOTES" ]; then log="$NOTES"
           else log="Xnik's Nerdelandslaget suite (the Dungeon Finder) updated to ${{ steps.build.outputs.hans }}. Riket itself is unchanged."; fi
