@@ -605,7 +605,7 @@ ok(not (B.R.db.discords["Bad Actor"] or ""):find("|", 1, true), "a Discord name 
 -- Riket in the guild window (J)
 ---------------------------------------------------------------------------
 
--- Hans's Nerdelandslaget suite is installed for Cato: its Dungeon Finder offers itself to other addons.
+-- Xnik's Nerdelandslaget suite is installed for Cato: its Dungeon Finder offers itself to other addons.
 Cc.env.Nerdelandslaget = { modules = { { key = "lfg", title = "Dungeon Finder", desc = "Sign up for several dungeons at once.",
 	icon = "Interface\\Icons\\INV_Misc_GroupLooking", toggle = function() Cc.lfgToggled = (Cc.lfgToggled or 0) + 1 end,
 	tooltip = function(tt) tt:AddLine("2 groups · 3 looking") end } } }
@@ -625,14 +625,14 @@ ok(tP.points[1][2] == tM and tD.points[1][2] == tP, "one under the other")
 local tL = Cc.env.NLRiketTabSuitelfg
 local lp = tL and tL.points[1]
 ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 6 and lp[5] == 0,
-	"Hans's Dungeon Finder gets a tab to the right of the NL tab, close by")
+	"Xnik's Dungeon Finder gets a tab to the right of the NL tab, close by")
 ok(tL.normalTexture == "Interface\\AddOns\\Nerdelandslaget_Riket\\media\\lfg128" and io.open(DIR .. "/media/lfg128.tga"),
 	"it wears Riket's own Dungeon Finder icon, not the game's silhouette: " .. tostring(tL.normalTexture))
 tL.scripts.OnClick(tL)
 ok(Cc.lfgToggled == 1 and not tL.checked and panel.shown and tM.checked, "it opens the Dungeon Finder's own window, and leaves Riket's page as it was")
 tL.scripts.OnEnter(tL)
 ok(has(Cc.env.GameTooltip.tlines, "Sign up for several dungeons at once.") and has(Cc.env.GameTooltip.tlines, "2 groups · 3 looking")
-	and has(Cc.env.GameTooltip.tlines, "Nerdelandslaget addon by Hans, comes with Riket"), "its tooltip: the module's, and whose it is")
+	and has(Cc.env.GameTooltip.tlines, "Nerdelandslaget addon by Xnik, comes with Riket"), "its tooltip: the module's, and whose it is")
 ok(tM.checked and not tP.checked and host.ChatTab.checked == false, "Members marked, the window's own tab not")
 ok(not Cc.env.NLRiketFrameTab1, "no window of its own any more")
 ok(panel.credit.text:find("Made by Neophyte", 1, true) and panel.credit.text:find("v" .. tocVersion, 1, true), "the credit with the version: " .. tostring(panel.credit.text))
@@ -972,7 +972,7 @@ local relayed = false
 for i = sentBefore + 1, #K.sent do if K.sent[i]:find("^C;") then relayed = true end end
 ok(not relayed, "it is not passed to the other guilds, where it would mean nothing")
 ok(has(K.prints, "hides guild chat text from addons"), "and Riket says so once")
-ok(K.env.NLRiketTabSuitelfg == nil, "without Hans's addon there is no Dungeon Finder tab")
+ok(K.env.NLRiketTabSuitelfg == nil, "without Xnik's addon there is no Dungeon Finder tab")
 ok(K.env.NLRiketFrame.strata == "HIGH", "Riket's panel lies a layer above the guild window, so its chat box doesn't show through")
 ok(K.ns.UI.CO.ourBar and K.ns.UI.CO.ourBar.template == "MinimalScrollBar" and K.ns.UI.CO.ourBar.points[1][1] == "TOP", "the merged chat's scroll bar is the thin one, centred in the window's bar's place")
 
@@ -1121,14 +1121,14 @@ Z.env.C_ChatInfo.SendChatMessage("hei nerder", "GUILD")
 Advance(5)
 ok(has(Lines(A), "[Nørdeklubben] |Hplayer:Zara Zink|h[" .. A.R.ClassName("Zara Zink", A.ns.Members.ClassOf("Zara Zink") or "?") .. "]|h: hei nerder"), "and the others get theirs")
 
--- With Hans's real addon (HANS=<folder> to the test), loaded before Riket as the game does.
+-- With Xnik's real addon (HANS=<folder> to the test), loaded before Riket as the game does.
 local HANS = os.getenv("HANS")
 if HANS then
 	local Hn = Client("Hanne Hansen", "Nerdelandslaget", { before = { { HANS .. "/Nerdelandslaget", "Nerdelandslaget" }, { HANS .. "/Nerdelandslaget_LFG", "Nerdelandslaget_LFG" } } })
 	Advance(30)
 	Hn.ns.UI.Open(1)
 	local hl = Hn.env.NLRiketTabSuitelfg
-	ok(type(Hn.env.Nerdelandslaget) == "table" and hl and hl.shown and hl.points[1][2] == Hn.env.NLRiketTabMembers, "with Hans's real addon: the Dungeon Finder tab is there, beside the NL tab")
+	ok(type(Hn.env.Nerdelandslaget) == "table" and hl and hl.shown and hl.points[1][2] == Hn.env.NLRiketTabMembers, "with Xnik's real addon: the Dungeon Finder tab is there, beside the NL tab")
 	local okClick, errClick = pcall(hl.scripts.OnClick, hl)
 	ok(okClick and not has(Hn.prints, "in the guild window:"), "and clicking it runs his module without errors: " .. tostring(errClick) .. " " .. tostring(Hn.prints[find(Hn.prints, "in the guild window:") or 0]))
 end

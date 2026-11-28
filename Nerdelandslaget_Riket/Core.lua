@@ -1,6 +1,6 @@
 -- Nerdelandslaget: Riket. One guild chat, one list of who is online and one list of everyone's
 -- professions for every guild with "nerd" or "nørd" in its name (Nerdelandslaget, Nerdelandslaget II,
--- Nerdealtslaget...). A standalone addon: it needs nothing else, and sits beside Hans's
+-- Nerdealtslaget...). A standalone addon: it needs nothing else, and sits beside Xnik's
 -- Nerdelandslaget suite without sharing anything with it (its own channel, data and commands).
 --
 -- The guilds meet in a hidden chat channel (addon messages only; it never shows in chat). If it

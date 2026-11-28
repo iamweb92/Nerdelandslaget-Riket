@@ -1174,7 +1174,7 @@ function J.PlaceTabs()
 		else t:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, -40 - (i - 1) * (32 + gap)) end
 		t:SetShown(show)
 	end
-	-- Hans's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first,
+	-- Xnik's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first,
 	-- close by: the tab's frame reaches a few pixels past its right edge, so this leaves a sliver
 	Safe("add the Nerdelandslaget suite's tabs", J.SuiteTabs)
 	local left = J.tabs[1]
@@ -1217,11 +1217,11 @@ local function SideTab(i, spec)
 	return t
 end
 
--- Hans's addons (the Nerdelandslaget suite, which comes with Riket): each of its modules, the
+-- Xnik's addons (the Nerdelandslaget suite, which comes with Riket): each of its modules, the
 -- Dungeon Finder for now, gets a tab beside Riket's NL tab that opens the module's own window.
 -- The suite offers its modules to other addons in Nerdelandslaget.modules; with the suite
 -- missing or off, there are no such tabs. The Dungeon Finder's tab wears Riket's own icon in
--- the NL tab's style (the NL disc with Hans's role icons on it) instead of the game's.
+-- the NL tab's style (the NL disc with Xnik's role icons on it) instead of the game's.
 local SUITE_ICONS = { lfg = R.MEDIA .. "lfg128" }
 function UI.SuiteModules()
 	local suite = _G.Nerdelandslaget
@@ -1254,7 +1254,7 @@ function J.SuiteTabs()
 				GameTooltip:SetText(label, 1, 1, 1)
 				if type(m.desc) == "string" then GameTooltip:AddLine(m.desc, 1, 0.82, 0, true) end
 				if type(m.tooltip) == "function" then pcall(m.tooltip, GameTooltip) end
-				GameTooltip:AddLine("Nerdelandslaget addon by Hans, comes with Riket", 0.6, 0.6, 0.6, true)
+				GameTooltip:AddLine("Nerdelandslaget addon by Xnik, comes with Riket", 0.6, 0.6, 0.6, true)
 				GameTooltip:Show()
 			end)
 			J.suite[#J.suite + 1] = t

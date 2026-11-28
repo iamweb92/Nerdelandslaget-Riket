@@ -1,12 +1,12 @@
 #!/bin/sh
 # Packs dist/Nerdelandslaget_Riket-<version><suffix>.zip, ready to unpack into Interface\AddOns:
 #   Nerdelandslaget_Riket/                    Riket
-#   Nerdelandslaget/, Nerdelandslaget_LFG/    Hans's Nerdelandslaget suite (the Dungeon Finder),
+#   Nerdelandslaget/, Nerdelandslaget_LFG/    Xnik's Nerdelandslaget suite (the Dungeon Finder),
 #                                             as it stood at the commit in hans.lock, included
 #                                             with his permission and left as he wrote it
 # Each stays its own addon; Riket only gives the Dungeon Finder a tab in the guild window.
-# First it checks that Hans's files compile and runs the offline test with his addon loaded.
-# SUFFIX=auto names the zip after Hans's version and commit too (for the daily update job).
+# First it checks that Xnik's files compile and runs the offline test with his addon loaded.
+# SUFFIX=auto names the zip after Xnik's version and commit too (for the daily update job).
 set -e
 cd "$(dirname "$0")"
 HANS_REPO=https://github.com/xn1k/nerdelandslaget-addons
@@ -32,5 +32,5 @@ cp -r Nerdelandslaget_Riket build/hans/Nerdelandslaget build/hans/Nerdelandslage
 zip="dist/Nerdelandslaget_Riket-$version$suffix.zip"
 rm -f "$zip"
 (cd build/pack && zip -qrX "../../$zip" Nerdelandslaget_Riket Nerdelandslaget Nerdelandslaget_LFG)
-echo "riket $version, Hans's suite $hans ($sha)" >&2
+echo "riket $version, Xnik's suite $hans ($sha)" >&2
 echo "$zip"

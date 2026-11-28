@@ -8,11 +8,11 @@ En liten, frittstående addon for alle guilder med «nerd» eller «nørd» i na
 2. **Members** (egen fane): hvem som er pålogget i alle guildene, med level, klasse, guild, guild rank og Discord-navn. Klikk på en kolonneoverskrift for å sortere, og klikk igjen for å snu rekkefølgen. Klikk på et navn for å whispre, høyreklikk for å invitere. Kryss av «Show offline players» for å også se dem som har vært pålogget de siste 30 dagene, grået ut og med hvor lenge siden.
 3. **Professions** (egen fane): alle sine yrker med skill. Klikk på et yrke for å se oppskriftene personen kan, med søk. Klikk på en oppskrift for å whispre «Can you make [oppskrift]?», shift-klikk for å lime den inn i chat.
 4. **Discord** (egen fane): her skriver du inn Discord-navnet ditt. Det er obligatorisk.
-5. **Dungeon Finder** (egen fane, til høyre for NL-fanen): Hans sitt Nerdelandslaget-addon følger med Riket. Fanen åpner Dungeon Finder-vinduet hans, der du kan melde deg på dungeons eller starte en gruppe. Det er Hans sitt eget addon i egne mapper (`Nerdelandslaget` og `Nerdelandslaget_LFG`), tatt med etter avtale med ham. `/nl` åpner det også. Ikonet på fanen er Riket sitt, satt sammen av Hans sine rolle-ikoner.
+5. **Dungeon Finder** (egen fane, til høyre for NL-fanen): Xnik sitt Nerdelandslaget-addon følger med Riket. Fanen åpner Dungeon Finder-vinduet hans, der du kan melde deg på dungeons eller starte en gruppe. Det er Xnik sitt eget addon i egne mapper (`Nerdelandslaget` og `Nerdelandslaget_LFG`), tatt med etter avtale med ham. `/nl` åpner det også. Ikonet på fanen er Riket sitt, satt sammen av Xnik sine rolle-ikoner.
 
 ## Installere
 
-Legg mappene `Nerdelandslaget_Riket`, `Nerdelandslaget` og `Nerdelandslaget_LFG` rett i `World of Warcraft\_forever_\Interface\AddOns\`. De to siste er Hans sitt addon (Dungeon Finder).
+Legg mappene `Nerdelandslaget_Riket`, `Nerdelandslaget` og `Nerdelandslaget_LFG` rett i `World of Warcraft\_forever_\Interface\AddOns\`. De to siste er Xnik sitt addon (Dungeon Finder).
 
 ## Første gang: Discord-navn
 

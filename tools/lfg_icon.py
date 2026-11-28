@@ -1,5 +1,5 @@
-"""Draws Riket's tab icon for Hans's Dungeon Finder (Nerdelandslaget_Riket/media/lfg128.tga): the NL
-badge's blue disc with Hans's own role icons on it (sword behind shield, healer's cross in front).
+"""Draws Riket's tab icon for Xnik's Dungeon Finder (Nerdelandslaget_Riket/media/lfg128.tga): the NL
+badge's blue disc with Xnik's own role icons on it (sword behind shield, healer's cross in front).
 
     python3 tools/lfg_icon.py build/hans/Nerdelandslaget/Media Nerdelandslaget_Riket/media/lfg128.tga
 """

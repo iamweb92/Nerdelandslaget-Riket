@@ -1,10 +1,10 @@
-# Keeps Hans's Nerdelandslaget suite (the Dungeon Finder) in Riket up to date. Every morning it
-# looks at Hans's repository; when it has a new commit, it records it in hans.lock, builds the
+# Keeps Xnik's Nerdelandslaget suite (the Dungeon Finder) in Riket up to date. Every morning it
+# looks at Xnik's repository; when it has a new commit, it records it in hans.lock, builds the
 # Riket zip with it (build.sh, which also runs the offline test with his addon loaded), makes a
 # GitHub release and, if the repository has the secret CF_API_TOKEN, uploads the zip to
 # CurseForge. "Run workflow" on the Actions page does the same at once, new commit or not; with
 # something written in "notes" it is a release of Riket itself, and the notes are its changelog.
-name: Hans's suite
+name: Xnik's suite
 
 on:
   schedule:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: "A Riket release: what changed (the changelog on GitHub and CurseForge). Empty: only Hans's suite."
+        description: "A Riket release: what changed (the changelog on GitHub and CurseForge). Empty: only Xnik's suite."
         required: false
         default: ""
 
@@ -28,11 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Hans's newest commit
+      - name: Xnik's newest commit
         id: hans
         run: |
           sha=$(git ls-remote https://github.com/xn1k/nerdelandslaget-addons HEAD | cut -f1)
-          [ -n "$sha" ] || { echo "couldn't reach Hans's repository"; exit 1; }
+          [ -n "$sha" ] || { echo "couldn't reach Xnik's repository"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if [ "$sha" = "$(tr -d ' \r\n' < hans.lock)" ]; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
 
@@ -52,18 +52,18 @@ jobs:
             echo "name=Riket $version + Dungeon Finder $hans" >> "$GITHUB_OUTPUT"
             echo "display=Nerdelandslaget: Riket $version" >> "$GITHUB_OUTPUT"
           else
-            echo "name=Riket $version + Hans's suite $hans ($short)" >> "$GITHUB_OUTPUT"
+            echo "name=Riket $version + Xnik's suite $hans ($short)" >> "$GITHUB_OUTPUT"
             echo "display=Nerdelandslaget: Riket $version + Dungeon Finder $hans ($short)" >> "$GITHUB_OUTPUT"
           fi
           echo "hans=$hans" >> "$GITHUB_OUTPUT"
 
-      - name: Record Hans's commit
+      - name: Record Xnik's commit
         if: steps.hans.outputs.new == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add hans.lock
-          git commit -m "Hans's suite: ${{ steps.hans.outputs.sha }}"
+          git commit -m "Xnik's suite: ${{ steps.hans.outputs.sha }}"
           git push
 
       - name: GitHub release
@@ -74,8 +74,8 @@ jobs:
         run: |
           gh release view "${{ steps.build.outputs.tag }}" > /dev/null 2>&1 && { echo "release already there"; exit 0; }
           if [ -n "$NOTES" ]; then what="$NOTES"
-          else what="Hans har oppdatert Nerdelandslaget-addonet sitt (Dungeon Finder), og denne zip-filen har den nye versjonen sammen med Riket."; fi
-          printf '%s\n\nPakk ut i `_forever_\\Interface\\AddOns`. Made by Neophyte; Dungeon Finder by Hans.\n' "$what" > notes.md
+          else what="Xnik har oppdatert Nerdelandslaget-addonet sitt (Dungeon Finder), og denne zip-filen har den nye versjonen sammen med Riket."; fi
+          printf '%s\n\nPakk ut i `_forever_\\Interface\\AddOns`. Made by Neophyte; Dungeon Finder by Xnik.\n' "$what" > notes.md
           gh release create "${{ steps.build.outputs.tag }}" "${{ steps.build.outputs.zip }}" \
             --target "$(git rev-parse HEAD)" \
             --title "${{ steps.build.outputs.name }}" \
@@ -86,5 +86,5 @@ jobs:
         if: steps.release.outputs.made == 'true' && env.CF_API_TOKEN != ''
         run: |
           if [ -n "$NOTES" ]; then log="$NOTES"
-          else log="Hans's Nerdelandslaget suite (the Dungeon Finder) updated to ${{ steps.build.outputs.hans }}. Riket itself is unchanged."; fi
+          else log="Xnik's Nerdelandslaget suite (the Dungeon Finder) updated to ${{ steps.build.outputs.hans }}. Riket itself is unchanged."; fi
           python3 tools/curseforge_upload.py "${{ steps.build.outputs.zip }}" "${{ steps.build.outputs.display }}" "$log"
