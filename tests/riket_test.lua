@@ -182,6 +182,20 @@ local function Client(name, guild, opts)
 	end
 	env.CanGuildPromote = function() return opts.canPromote == true end
 	env.InCombatLockdown = function() return c.combat == true end
+	env.GetBuildInfo = function() return "1.60.1", "69913", "Nov 25 2026", 16001 end
+	env.UISpecialFrames = {}
+	env.wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
+	env.strsplit = function(sep, s, n)
+		local out, pos = {}, 1
+		while true do
+			if n and #out == n - 1 then out[#out + 1] = s:sub(pos) break end
+			local a, b = s:find(sep, pos, true)
+			if not a then out[#out + 1] = s:sub(pos) break end
+			out[#out + 1] = s:sub(pos, a - 1)
+			pos = b + 1
+		end
+		return unpack(out)
+	end
 	local roster = opts.roster or { { name, 60, "WARRIOR", true } }
 	env.GetNumGuildMembers = function() return #roster, #roster end
 	env.GetGuildRosterInfo = function(i)
@@ -329,6 +343,21 @@ local function Client(name, guild, opts)
 			if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 		end
 	end
+	-- other addons loaded first (opts.before = { { folder, addon name } }), as the game loads them
+	for _, other in ipairs(opts.before or {}) do
+		local folder, addon = other[1], other[2]
+		local ons = {}
+		for line in io.lines(folder .. "/" .. addon .. ".toc") do
+			local file = line:gsub("\r", ""):match("^([^#%s].-%.lua)$")
+			if file then
+				local chunk = assert(loadfile(folder .. "/" .. file:gsub("\\", "/")))
+				setfenv(chunk, env)
+				chunk(addon, ons)
+			end
+		end
+		c.otherNs = c.otherNs or {}
+		c.otherNs[addon] = ons
+	end
 	local ns = {}
 	for _, file in ipairs(FILES) do
 		local chunk = assert(loadfile(DIR .. "/" .. file))
@@ -341,6 +370,7 @@ local function Client(name, guild, opts)
 	byName[name] = c
 	c.loaded = true
 	if opts.discord ~= false then env.NLRiketDB = { discord = opts.discord or (name:match("^(%S+)"):lower() .. "_dc") } end
+	for _, other in ipairs(opts.before or {}) do c.Fire("ADDON_LOADED", other[2]) end
 	c.Fire("ADDON_LOADED", "Nerdelandslaget_Riket")
 	c.Fire("PLAYER_LOGIN")
 	c.Fire("PLAYER_ENTERING_WORLD")
@@ -574,6 +604,11 @@ ok(not (B.R.db.discords["Bad Actor"] or ""):find("|", 1, true), "a Discord name 
 -- Riket in the guild window (J)
 ---------------------------------------------------------------------------
 
+-- Hans's Nerdelandslaget suite is installed for Cato: its Dungeon Finder offers itself to other addons.
+Cc.env.Nerdelandslaget = { modules = { { key = "lfg", title = "Dungeon Finder", desc = "Sign up for several dungeons at once.",
+	icon = "Interface\\Icons\\INV_Misc_GroupLooking", toggle = function() Cc.lfgToggled = (Cc.lfgToggled or 0) + 1 end,
+	tooltip = function(tt) tt:AddLine("2 groups · 3 looking") end } } }
+Cc.env.Nerdelandslaget.modules.lfg = Cc.env.Nerdelandslaget.modules[1]
 Cc.ns.UI.Open(1)
 local host = Cc.env.CommunitiesFrame
 local panel = Cc.env.NLRiketFrame
@@ -586,6 +621,13 @@ local p1 = tM.points and tM.points[1]
 ok(p1 and p1[1] == "TOP" and p1[2] == host.GuildBenefitsTab and p1[3] == "BOTTOM" and p1[5] == -17,
 	"under the window's lowest tab (GuildBenefitsTab, though GuildInfoTab comes last in its code), with the window's gap")
 ok(tP.points[1][2] == tM and tD.points[1][2] == tP, "one under the other")
+local tL = Cc.env.NLRiketTabSuitelfg
+ok(tL and tL.shown and tL.points[1][2] == tD and tL.parent == host, "Hans's Dungeon Finder gets a tab under Riket's")
+tL.scripts.OnClick(tL)
+ok(Cc.lfgToggled == 1 and not tL.checked and panel.shown and tM.checked, "it opens the Dungeon Finder's own window, and leaves Riket's page as it was")
+tL.scripts.OnEnter(tL)
+ok(has(Cc.env.GameTooltip.tlines, "Sign up for several dungeons at once.") and has(Cc.env.GameTooltip.tlines, "2 groups · 3 looking")
+	and has(Cc.env.GameTooltip.tlines, "Nerdelandslaget addon by Hans, comes with Riket"), "its tooltip: the module's, and whose it is")
 ok(tM.checked and not tP.checked and host.ChatTab.checked == false, "Members marked, the window's own tab not")
 ok(not Cc.env.NLRiketFrameTab1, "no window of its own any more")
 ok(panel.credit.text:find("Made by Neophyte", 1, true) and panel.credit.text:find("v" .. tocVersion, 1, true), "the credit with the version: " .. tostring(panel.credit.text))
@@ -794,7 +836,7 @@ ok(not CO.box.shown and mf.alpha == 1, "officer chat stays the window's own")
 host:SelectStream(GUILD_CLUB, GUILD_STREAM)
 ok(CO.box.shown and mf.alpha == 0 and has(rawget(CO.smf, "lines"), "live from NL II"), "back on guild chat it's merged again")
 host:SelectClub(OTHER_CLUB)
-ok(not tM.shown and not CO.box.shown and mf.alpha == 1, "another community: no Riket tabs, and its own chat")
+ok(not tM.shown and not tL.shown and not CO.box.shown and mf.alpha == 1, "another community: no Riket tabs, and its own chat")
 host:SelectClub(GUILD_CLUB)
 ok(tM.shown and CO.box.shown, "back on the guild: tabs and merged chat return")
 -- Links in the merged chat: safe ones open, a profession's goes to Riket, the rest are left
@@ -814,7 +856,7 @@ Cc.ns.UI.Open(1)
 host.ChatTab.scripts.OnClick(host.ChatTab)
 host:SelectStream(GUILD_CLUB, GUILD_STREAM)
 host:SetDisplayMode("MINIMIZED")
-ok(not tM.shown, "the small chat-only mode has no Riket tabs")
+ok(not tM.shown and not tL.shown, "the small chat-only mode has no Riket tabs")
 host:SetDisplayMode("CHAT")
 ok(tM.shown, "full size brings them back")
 
@@ -925,6 +967,7 @@ local relayed = false
 for i = sentBefore + 1, #K.sent do if K.sent[i]:find("^C;") then relayed = true end end
 ok(not relayed, "it is not passed to the other guilds, where it would mean nothing")
 ok(has(K.prints, "hides guild chat text from addons"), "and Riket says so once")
+ok(K.env.NLRiketTabSuitelfg == nil, "without Hans's addon there is no Dungeon Finder tab")
 ok(K.env.NLRiketFrame.strata == "HIGH", "Riket's panel lies a layer above the guild window, so its chat box doesn't show through")
 ok(K.ns.UI.CO.ourBar and K.ns.UI.CO.ourBar.template == "MinimalScrollBar" and K.ns.UI.CO.ourBar.points[1][1] == "TOP", "the merged chat's scroll bar is the thin one, centred in the window's bar's place")
 
@@ -1072,6 +1115,18 @@ ok(has(Lines(Z), "[Nerdelandslaget] |Hplayer:Aria Ashfall|h[" .. Z.R.ClassName("
 Z.env.C_ChatInfo.SendChatMessage("hei nerder", "GUILD")
 Advance(5)
 ok(has(Lines(A), "[Nørdeklubben] |Hplayer:Zara Zink|h[" .. A.R.ClassName("Zara Zink", A.ns.Members.ClassOf("Zara Zink") or "?") .. "]|h: hei nerder"), "and the others get theirs")
+
+-- With Hans's real addon (HANS=<folder> to the test), loaded before Riket as the game does.
+local HANS = os.getenv("HANS")
+if HANS then
+	local Hn = Client("Hanne Hansen", "Nerdelandslaget", { before = { { HANS .. "/Nerdelandslaget", "Nerdelandslaget" }, { HANS .. "/Nerdelandslaget_LFG", "Nerdelandslaget_LFG" } } })
+	Advance(30)
+	Hn.ns.UI.Open(1)
+	local hl = Hn.env.NLRiketTabSuitelfg
+	ok(type(Hn.env.Nerdelandslaget) == "table" and hl and hl.shown and hl.points[1][2] == Hn.env.NLRiketTabDiscord, "with Hans's real addon: the Dungeon Finder tab is there")
+	local okClick, errClick = pcall(hl.scripts.OnClick, hl)
+	ok(okClick and not has(Hn.prints, "in the guild window:"), "and clicking it runs his module without errors: " .. tostring(errClick) .. " " .. tostring(Hn.prints[find(Hn.prints, "in the guild window:") or 0]))
+end
 
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })

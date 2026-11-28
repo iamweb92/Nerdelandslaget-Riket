@@ -1172,6 +1172,15 @@ function J.PlaceTabs()
 		else t:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, -40 - (i - 1) * (32 + gap)) end
 		t:SetShown(show)
 	end
+	-- Hans's modules (the Dungeon Finder) under Riket's own tabs
+	Safe("add the Nerdelandslaget suite's tabs", J.SuiteTabs)
+	local above = J.tabs[#J.tabs]
+	for _, t in ipairs(J.suite or {}) do
+		t:ClearAllPoints()
+		t:SetPoint("TOP", above, "BOTTOM", 0, -gap)
+		t:SetShown(show)
+		above = t
+	end
 	if not show then J.Hide(false) end
 end
 
@@ -1203,6 +1212,50 @@ local function SideTab(i, spec)
 	t:SetScript("OnLeave", HideTip)
 	t:Hide()
 	return t
+end
+
+-- Hans's addons (the Nerdelandslaget suite, which comes with Riket): each of its modules, the
+-- Dungeon Finder for now, gets a tab under Riket's own that opens the module's own window. The
+-- suite offers its modules to other addons in Nerdelandslaget.modules; with the suite missing
+-- or off, there are no such tabs.
+function UI.SuiteModules()
+	local suite = _G.Nerdelandslaget
+	local list = {}
+	if IsTable(suite) and IsTable(suite.modules) then
+		for _, m in ipairs(suite.modules) do
+			if IsTable(m) and type(m.key) == "string" and (type(m.toggle) == "function" or type(m.open) == "function") then
+				list[#list + 1] = m
+			end
+		end
+	end
+	return list
+end
+
+function J.SuiteTabs()
+	J.suite = J.suite or {}
+	for _, m in ipairs(UI.SuiteModules()) do
+		if not J.suite[m.key] then
+			local label = type(m.title) == "string" and m.title or m.key
+			local t = SideTab(0, { key = "Suite" .. m.key:gsub("%W", ""), label = label,
+				icon = type(m.icon) == "string" and m.icon or "Interface\\Icons\\INV_Misc_GroupLooking", tip = m.desc })
+			t.suite = m
+			t:SetScript("OnClick", function(self)
+				self:SetChecked(false)   -- (it opens a window of its own; no page of Riket's to mark)
+				Sound("IG_CHARACTER_INFO_TAB")
+				Safe("open " .. label, function() if m.toggle then m.toggle() else m.open() end end)
+			end)
+			t:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:SetText(label, 1, 1, 1)
+				if type(m.desc) == "string" then GameTooltip:AddLine(m.desc, 1, 0.82, 0, true) end
+				if type(m.tooltip) == "function" then pcall(m.tooltip, GameTooltip) end
+				GameTooltip:AddLine("Nerdelandslaget addon by Hans, comes with Riket", 0.6, 0.6, 0.6, true)
+				GameTooltip:Show()
+			end)
+			J.suite[#J.suite + 1] = t
+			J.suite[m.key] = t
+		end
+	end
 end
 
 local STRATA_ABOVE = { BACKGROUND = "LOW", LOW = "MEDIUM", MEDIUM = "HIGH", HIGH = "DIALOG", DIALOG = "FULLSCREEN",

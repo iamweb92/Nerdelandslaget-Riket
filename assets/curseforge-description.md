@@ -9,6 +9,7 @@
 - **One guild chat:** the guild chat in the guild window (J) shows the /g of every nerd guild together, in time order, as `[Nerdelandslaget II] [Name]: text`. You write in the window's own box as always. Officer chat is never mixed.
 - **Members:** a tab with who is online in all the nerd guilds, with level, class, guild, guild rank and Discord name. Click a column to sort, click it again to turn the order round. Click a name to whisper, right-click to invite. Tick "Show offline players" to also see who was online in the last 30 days.
 - **Professions:** a tab with everyone's professions and skill. Click one to see the recipes that player knows, with a search box, even while they're offline. Click a recipe to whisper them "Can you make [recipe]?".
+- **Dungeon Finder:** Hans's Nerdelandslaget addon comes with Riket, with its own tab in the guild window: sign up for dungeons or start a group with a level range. It is Hans's addon in its own folders, included with his permission.
 - **Discord:** a tab where every player sets their Discord name. It is required: Riket stays off until it is set. Where your rank may edit guild notes, one click puts it in your guild note too.
 
 ## Getting started
