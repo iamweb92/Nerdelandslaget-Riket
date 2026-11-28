@@ -65,25 +65,34 @@ def upload(token, path, display, changelog, version_id):
         return json.load(r)
 
 
+def status(path, token):
+    try:
+        get(path, token)
+        return 200
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
 def check(token, name):
-    """Asks CurseForge whether it takes the token and has the game version; uploads nothing."""
-    # A made-up token must be refused, or a working call with the real one would prove nothing.
-    try:
-        get("/game/versions", "not-a-real-token-" + uuid.uuid4().hex)
-        refuses_fake = False
-    except urllib.error.HTTPError as e:
-        refuses_fake = e.code in (401, 403)
-    try:
-        version_id = game_version(token, name)
-    except urllib.error.HTTPError as e:
-        sys.exit(f"CurseForge refused the token: HTTP {e.code}. Make a new one and replace the secret.")
+    """Asks CurseForge whether it takes the token for the project and has the game version.
+    Only reads; uploads nothing."""
+    version_id = game_version(token, name)
     types = {t["id"]: t.get("name", "") for t in get("/game/version-types", token)}
     version = next(v for v in get("/game/versions", token) if v["id"] == version_id)
     print(f"game version: {version['name']} (id {version_id}, type "
-          f"{types.get(version.get('gameVersionTypeID'), '?')}), project {PROJECT}")
-    if not refuses_fake:
-        sys.exit("CurseForge answered a made-up token too, so this check can't tell whether the real one works.")
-    print("CurseForge takes the token. Nothing was uploaded.")
+          f"{types.get(version.get('gameVersionTypeID'), '?')})")
+    # The game version list is public, so the token is tested on something that needs it: reading
+    # the project's translations, which only the project's own authors may do. A made-up token
+    # must be refused there, or the real one's answer would prove nothing.
+    path = f"/projects/{PROJECT}/localization/export?export-type=Table&lang=enUS"
+    fake = status(path, "not-a-real-token-" + uuid.uuid4().hex)
+    real = status(path, token)
+    print(f"project {PROJECT}: made-up token HTTP {fake}, real token HTTP {real}")
+    if real in (401, 403):
+        sys.exit("CurseForge refused the token for the project. Make a new one and replace the secret.")
+    if fake not in (401, 403):
+        sys.exit("CurseForge didn't refuse a made-up token either, so this check can't tell whether the real one works.")
+    print("CurseForge takes the token for the project. Nothing was uploaded.")
 
 
 def main():
