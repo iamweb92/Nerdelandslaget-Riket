@@ -962,12 +962,16 @@ ok(plan.allowed and plan.steps == 1 and table.concat(plan.list, ",") == "Annen N
 local NH = KP.ns.Promote.NoteHasName
 local noName = { "", "   ", "Ench", "BS", "bs", "LW 300", "Alch/Herb", "alchherb", "AlchHerb", "Leatherworking + Skinning", "Ench & Tailor",
 	"First Aid 300", "Gruvedrift og smed", "Lær/flå", "LÆR", "JCs", "Prof: BS/Mining", "discord", "Engi (gnomish)", "Herbalism 300/300",
-	"Tailor, Enchanter", "BSLW", "max cooking + fishing", "Skinning/LW 375", "alch transmute master", "Mining - 300 - Smelting" }
+	"Tailor, Enchanter", "BSLW", "max cooking + fishing", "Skinning/LW 375", "alch transmute master", "Mining - 300 - Smelting",
+	"Tank", "healer", "Healz", "Mage", "Resto druid", "Prot pala / BS", "DK tank", "DPS", "dps'er", "Shammy healer", "Lock 60",
+	"Hunter (huntard)", "Prest og healer", "Kriger", "Tanking + Healing", "mage/alch", "Warrior DPS", "Holy priest", "Feral",
+	"Main: mage", "alt", "Healers", "tanky", "Rogue/Combat", "Mage alt", "PvP warlock", "Kokken", "Raider", "Ench - healer - alt" }
 local bad = {}
 for _, n in ipairs(noName) do if NH(n) then bad[#bad + 1] = n end end
 ok(#bad == 0, "professions alone are no name: " .. table.concat(bad, " | "))
 local withName = { "Kalle", "kalle_99", "Ench - Kalle", "Alch (Kristian)", "nyspiller", "annen_dc", "BS/Mining - Ola", "Lærke", "Øystein",
-	"Minna", "Herbert", "Engelbert", "Tina", "Faen", "Desmond", "Chefen", "Lars", "LW - Mats" }
+	"Minna", "Herbert", "Engelbert", "Tina", "Faen", "Desmond", "Lars", "LW - Mats", "Tank - Kalle", "Healer Ola", "Mage (Kristian)",
+	"Rogers", "Engen", "Warren", "Brewer", "Banks", "Magnus", "Shamir", "Dev", "Holmen", "Elena", "Tankred", "Monica", "Prestegard", "Pål" }
 bad = {}
 for _, n in ipairs(withName) do if not NH(n) then bad[#bad + 1] = n end end
 ok(#bad == 0, "a name, with or without professions, counts: " .. table.concat(bad, " | "))

@@ -26,9 +26,10 @@ function PR.IsAdmin() return PR.ADMINS[R.Me() or ""] == true end
 
 ---------------------------------------------------------------------------
 -- Is there a name in a guild note? Every word of letters (two or more) counts as a name, but
--- the words for professions, in English, Norwegian and the usual short forms, and the words
--- that go with them (numbers, "and", "max", "prof"...). Words run together ("alchherb", "BSLW")
--- and plurals ("JCs") count as theirs.
+-- the words for professions, classes, specs and roles, in English, Norwegian and the usual short
+-- forms, and the words that go with them (numbers, "and", "max", "prof", "er"...). Words run
+-- together ("alchherb", "BSLW") and derived ones ("JCs", "healz", "tanking", "dps'er") count
+-- as theirs.
 ---------------------------------------------------------------------------
 
 PR.NOT_NAMES = {}
@@ -53,10 +54,32 @@ fishing fisher fisherman fish fiske fisker fiskar
 prof proff profession yrke yrker craft crafter crafting gather gathering gatherer
 master grandmaster grand artisan expert journeyman apprentice illustrious spec specc specced specialization
 max maxed maks lvl lv level skill skilled done ferdig and og the of av med with w discord disc dc
+warrior warri wari war krieger kriger
+paladin pala pally paly palla paladine
+hunter hunt hunta huntard jeger jæger
+rogue rouge rogu thief tyv røver snikmorder
+priest pri prie prest preist
+shaman sham shammy shammie shamy shamm sjaman
+mage mag magus magiker trollmann wizard
+warlock lock lockie wl wlock heksemester
+druid dru drood druide dudu
+deathknight death knight dk dødsridder
+monk munk
+demonhunter demon dh demonjeger
+evoker evo evok
+tank offtank maintank ot mt healer heal healbot offheal hps dps dd dmg damage damager dealer
+melee mele ranged range caster support hybrid offspec mainspec os ms dual
+raid raider raiding pvp pve rp mythic mplus key keys pug casual hardcore social alt main twink
+prot protection holy ret retri retribution discipline shadow shadowpriest sp arms fury frost fire arcane
+balance boomkin boomy moonkin feral resto restoration ele enh enha enhance enhancement affli affliction
+demo demonology destro destruction assa assassination combat sub subtlety bm beastmaster mm marksman
+survival surv blood unholy uh brewmaster mistweaver mw windwalker ww havoc veng vengeance
+devastation preservation pres augmentation aug
+er en ene et ei jeg meg mitt på pa som til for fra har is an my
 ]]):gmatch("%S+") do PR.NOT_NAMES[w] = true end
 
 -- what run-together words can be made of: the long ones and the well-known short ones
-local PIECES = { bs = true, lw = true, jc = true, fa = true }
+local PIECES = { bs = true, lw = true, jc = true, fa = true, dk = true, dh = true, wl = true, dd = true }
 for w in pairs(PR.NOT_NAMES) do if #w >= 3 then PIECES[w] = true end end
 
 local function Fold(s)   -- lower case, Æ Ø Å too (lower() knows only A to Z)
@@ -75,19 +98,21 @@ local function RunTogether(word)
 	return can[n] == true
 end
 
--- a plural of a profession word ("JCs", "enchs", "herbs"), but not of a short one a name could
--- end in ("Mats", "Des")
-local function Plural(word)
-	if word:sub(-1) ~= "s" then return nil end
-	local base = word:sub(1, -2)
-	if #base >= 4 or PIECES[base] and #base == 2 then return base end
-	return nil
-end
+-- derived words: "JCs", "herbs", "healz", "tanky", "tanking", "healers", "dps'er", "kokken";
+-- only from words of four letters or more, and a few short ones, so a name that happens to
+-- end like that stays a name ("Mats", "Engen", "Rogers")
+local SUFFIXES = { "ene", "ers", "ing", "er", "en", "ar", "ie", "y", "z", "s" }
+local SHORT_BASES = { bs = true, lw = true, jc = true, dk = true, dh = true, dps = true }
 
 local function NotName(word)
 	if PR.NOT_NAMES[word] or RunTogether(word) then return true end
-	local base = Plural(word)
-	return base ~= nil and (PR.NOT_NAMES[base] or RunTogether(base))
+	for _, suffix in ipairs(SUFFIXES) do
+		if #word > #suffix and word:sub(-#suffix) == suffix then
+			local base = word:sub(1, -#suffix - 1)
+			if (#base >= 4 or SHORT_BASES[base]) and (PR.NOT_NAMES[base] or RunTogether(base)) then return true end
+		end
+	end
+	return false
 end
 
 function PR.NoteHasName(note)
@@ -199,7 +224,7 @@ local function Tip(self)
 	if not plan then return end
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
 	GameTooltip:SetText(("Promote to %s"):format(PR.TO), 1, 1, 1)
-	GameTooltip:AddLine(("Everyone online with the rank %s who has written a name in their guild note. Professions alone (\"Ench\", \"BS/LW\") don't count."):format(PR.FROM), 1, 0.82, 0, true)
+	GameTooltip:AddLine(("Everyone online with the rank %s who has written a name in their guild note. Professions, classes and roles alone (\"Ench\", \"BS/LW\", \"Resto druid\", \"tank\") don't count."):format(PR.FROM), 1, 0.82, 0, true)
 	if not plan.allowed then
 		GameTooltip:AddLine(plan.reason or "", 1, 0.3, 0.3, true)
 		GameTooltip:AddLine("Shown to you as Riket's admin. A click does nothing here.", 0.6, 0.6, 0.6, true)
