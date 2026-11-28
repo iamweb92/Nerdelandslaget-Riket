@@ -624,8 +624,8 @@ ok(p1 and p1[1] == "TOP" and p1[2] == host.GuildBenefitsTab and p1[3] == "BOTTOM
 ok(tP.points[1][2] == tM and tD.points[1][2] == tP, "one under the other")
 local tL = Cc.env.NLRiketTabSuitelfg
 local lp = tL and tL.points[1]
-ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 17 and lp[5] == 0,
-	"Hans's Dungeon Finder gets a tab to the right of the NL tab, with the tabs' own gap")
+ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 6 and lp[5] == 0,
+	"Hans's Dungeon Finder gets a tab to the right of the NL tab, close by")
 ok(tL.normalTexture == "Interface\\AddOns\\Nerdelandslaget_Riket\\media\\lfg128" and io.open(DIR .. "/media/lfg128.tga"),
 	"it wears Riket's own Dungeon Finder icon, not the game's silhouette: " .. tostring(tL.normalTexture))
 tL.scripts.OnClick(tL)

@@ -1160,6 +1160,8 @@ function J.ShowTabs()
 	return J.GuildSelected(false)
 end
 
+J.SUITE_GAP = 6   -- between the NL tab and the Dungeon Finder's, beside it
+
 function J.PlaceTabs()
 	local host = Host()
 	if not J.tabs or not IsTable(host) then return end
@@ -1172,12 +1174,13 @@ function J.PlaceTabs()
 		else t:SetPoint("TOPLEFT", host, "TOPRIGHT", 0, -40 - (i - 1) * (32 + gap)) end
 		t:SetShown(show)
 	end
-	-- Hans's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first
+	-- Hans's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first,
+	-- close by: the tab's frame reaches a few pixels past its right edge, so this leaves a sliver
 	Safe("add the Nerdelandslaget suite's tabs", J.SuiteTabs)
 	local left = J.tabs[1]
 	for _, t in ipairs(J.suite or {}) do
 		t:ClearAllPoints()
-		t:SetPoint("LEFT", left, "RIGHT", gap, 0)
+		t:SetPoint("LEFT", left, "RIGHT", J.SUITE_GAP, 0)
 		t:SetShown(show)
 		left = t
 	end
