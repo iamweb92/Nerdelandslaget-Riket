@@ -41,7 +41,14 @@ local function Stub(name)
 		if k == "SetShown" then return function(self, v) self.shown = v and true or false end end
 		if k == "GetText" then return function(self) return self.text or "" end end
 		if k == "SetText" then return function(self, v) self.text = v end end
-		if k == "AddMessage" then return function(self, line) local l = rawget(self, "lines") or {} rawset(self, "lines", l) table.insert(l, line) end end
+		if k == "AddMessage" then return function(self, line, ...)
+			local l = rawget(self, "lines") or {} rawset(self, "lines", l) table.insert(l, line)
+			local m = rawget(self, "meta") or {} rawset(self, "meta", m) table.insert(m, { line, ... })
+		end end
+		if k == "ContainsMessageGroup" then return function(self, group)   -- the game's: pairs, as the list can have holes
+			for _, t in pairs(rawget(self, "messageTypeList") or {}) do if t == group then return true end end
+			return false
+		end end
 		if k == "Clear" then return function(self) rawset(self, "lines", {}) end end
 		if k == "SetAlpha" then return function(self, a) self.alpha = a end end
 		if k == "SetFrameStrata" then return function(self, v) self.strata = v end end
@@ -448,6 +455,38 @@ A.R.db.roster["Ghost Writer"] = { g = "Nerdelandslaget II", l = 20, c = "MAGE", 
 A.Fire("CHAT_MSG_ADDON", "NLRIKET1", "C;Nerdelandslaget II;Ghost Writer;boo again", "CHANNEL", "Cato Cobalt-X")
 ok(has(Lines(A), "[Nerdelandslaget II] |Hplayer:Ghost Writer|h[" .. A.R.ClassName("Ghost Writer", "MAGE") .. "]|h: boo again"), "the class from the members kept between sessions, when the online list hasn't come yet")
 A.R.db.roster["Ghost Writer"] = nil
+
+-- Move to New Window: guild chat moved from ChatFrame1 to a new window. The game blanks GUILD's
+-- place in the old window's list (a hole), and ChatFrame3 is past NUM_CHAT_WINDOWS here, so only
+-- CHAT_FRAMES knows it.
+local oldTypes = A.env.ChatFrame1.messageTypeList
+A.env.ChatFrame1.messageTypeList = { "SAY", nil, "SYSTEM" }
+local W3 = Stub()
+W3.messageTypeList = { "GUILD", "GUILD_ACHIEVEMENT", "GUILD_ITEM_LOOTED" }
+A.env.ChatFrame3, A.env.CHAT_FRAMES = W3, { "ChatFrame1", "ChatFrame2", "ChatFrame3" }
+A.env.ChatTypeInfo.GUILD.id = 4
+local HISTORY, made = {}, 0   -- the game's chat access IDs so far: none yet
+A.env.ChatHistory_GetChatType = function(id) local e = HISTORY[id] if e then return e[1], e[2], e[3] end end
+A.env.ChatHistory_GetAccessID = function() made = made + 1 return 99 end
+local n1 = #Lines(A)
+A.Fire("CHAT_MSG_ADDON", "NLRIKET1", "C;Nerdelandslaget II;Cato Cobalt;før noen har skrevet i guild", "CHANNEL", "Cato Cobalt-X")
+ok(#Lines(A) == n1 and has(rawget(W3, "lines") or {}, "før noen har skrevet i guild"),
+	"guild chat moved to a new window: the other guilds' lines go there, not to the old one")
+local m1 = (rawget(W3, "meta") or {})[1] or {}
+ok(m1[5] == 4 and m1[6] == nil, "tagged as guild chat (so guild colour changes reach it); no access ID before the game has shown a guild line")
+HISTORY = { { "SAY" }, { "GUILD", nil, "Player-1-00000001" }, { "GUILD" }, { "WHISPER", "BJORN" } }
+A.Fire("CHAT_MSG_ADDON", "NLRIKET1", "C;Nerdelandslaget II;Cato Cobalt;etter at guild har vist en linje", "CHANNEL", "Cato Cobalt-X")
+local m2 = (rawget(W3, "meta") or {})[2] or {}
+ok(m2[1] and m2[1]:find("etter at guild", 1, true) and m2[6] == 3,
+	"with the game's guild access ID (not a sender's), so Move to New Window takes our lines along with its own")
+ok(made == 0, "the access ID is only looked up, never made by Riket (that would taint the game's chat)")
+-- Guild chat ticked back on in the old window: the game appends it after the hole.
+A.env.ChatFrame1.messageTypeList = { "SAY", nil, "SYSTEM", "GUILD" }
+A.Fire("CHAT_MSG_ADDON", "NLRIKET1", "C;Nerdelandslaget II;Cato Cobalt;nå i begge vinduene", "CHANNEL", "Cato Cobalt-X")
+ok(has(Lines(A), "nå i begge vinduene") and has(rawget(W3, "lines") or {}, "nå i begge vinduene"),
+	"a window whose guild chat sits after a hole in its list still counts, beside the new one")
+A.env.ChatFrame1.messageTypeList, A.env.ChatFrame3, A.env.CHAT_FRAMES = oldTypes, nil, nil
+A.env.ChatHistory_GetChatType, A.env.ChatHistory_GetAccessID, A.env.ChatTypeInfo.GUILD.id = nil, nil, nil
 
 -- Secret lines (an encounter) are neither read nor repeated.
 local before = #A.sent

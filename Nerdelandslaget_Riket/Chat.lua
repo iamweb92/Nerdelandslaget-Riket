@@ -50,27 +50,71 @@ local function Log(guild, author, text, other, protected)
 	R.Changed("chat", e)
 end
 
--- The chat windows that show our guild chat (the first window if none says so).
-local function GuildFrames()
-	local out = {}
-	for i = 1, (NUM_CHAT_WINDOWS or 10) do
-		local f = _G["ChatFrame" .. i]
-		local types = f and f.messageTypeList
-		if type(types) == "table" then
-			for _, t in ipairs(types) do
-				if t == "GUILD" then out[#out + 1] = f break end
-			end
+-- Does chat window f show guild chat? The game removes a message group from a window by
+-- blanking its place in the list (Move to New Window does), so the list can have holes and is
+-- read with pairs, or asked through the window's own ContainsMessageGroup.
+local function ShowsGuild(f)
+	if type(f) ~= "table" then return false end
+	if type(f.ContainsMessageGroup) == "function" then
+		local ok, yes = pcall(f.ContainsMessageGroup, f, "GUILD")
+		if ok and not IsSecret(yes) and type(yes) == "boolean" then return yes end
+	end
+	local types = f.messageTypeList
+	if type(types) == "table" then
+		for _, t in pairs(types) do if t == "GUILD" then return true end end
+	end
+	return false
+end
+
+-- The chat windows that show our guild chat (the first window if none says so): every window
+-- the game has made (CHAT_FRAMES, which holds the pop-out ones too), else ChatFrame1-10.
+function Chat.GuildFrames()
+	local out, seen, names = {}, {}, {}
+	if type(CHAT_FRAMES) == "table" then
+		for _, n in pairs(CHAT_FRAMES) do names[#names + 1] = n end
+	end
+	for i = 1, (NUM_CHAT_WINDOWS or 10) do names[#names + 1] = "ChatFrame" .. i end
+	for _, n in ipairs(names) do
+		local f = type(n) == "string" and _G[n]
+		if type(f) == "table" and not seen[f] then
+			seen[f] = true
+			if ShowsGuild(f) then out[#out + 1] = f end
 		end
 	end
 	if #out == 0 and DEFAULT_CHAT_FRAME then out[1] = DEFAULT_CHAT_FRAME end
 	return out
 end
 
+-- The game's tag for guild chat lines in a chat window (their "access ID"). Lines with it go
+-- along when someone moves guild chat to a new window, as the game's own guild lines do;
+-- without it ours would stay behind in the old one. The game hands one out the first time it
+-- shows a guild line; we only look it up (ChatHistory_GetChatType reads, it never writes), as
+-- asking for it with ChatHistory_GetAccessID would make one from addon code and taint the
+-- game's own chat. Until a guild line has been shown this session, ours go untagged.
+local guildAccessID
+function Chat.GuildAccessID()
+	if guildAccessID then return guildAccessID end
+	local read = ChatHistory_GetChatType
+	if type(read) ~= "function" then return nil end
+	for id = 1, 5000 do
+		local ok, kind, target, sender = pcall(read, id)
+		if not ok or (not IsSecret(kind) and kind == nil) then return nil end   -- past the last one
+		if not IsSecret(kind) and kind == "GUILD" and not IsSecret(target) and target == nil
+			and not IsSecret(sender) and sender == nil then
+			guildAccessID = id
+			return id
+		end
+	end
+end
+
 function Chat.ShowInChat(guild, author, text)
 	if not R.db.toChatFrame then return end
 	local line = Chat.Format(guild, author, text)
 	local r, g, b = Chat.Color()
-	for _, f in ipairs(GuildFrames()) do pcall(f.AddMessage, f, line, r, g, b) end
+	local info = ChatTypeInfo and ChatTypeInfo.GUILD
+	local typeIndex = type(info) == "table" and info.id or nil   -- so guild colour changes reach our lines too
+	local access = Chat.GuildAccessID()
+	for _, f in ipairs(Chat.GuildFrames()) do pcall(f.AddMessage, f, line, r, g, b, typeIndex, access) end
 end
 
 -- Our own guild's /g: kept for the window, and repeated to the other guilds by our relay.
