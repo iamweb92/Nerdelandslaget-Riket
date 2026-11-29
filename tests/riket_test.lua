@@ -65,6 +65,16 @@ local function Stub(name)
 		if k == "GetAttribute" then return function(self, a) return (rawget(self, "attrs") or {})[a] end end
 		if k == "SetChecked" then return function(self, v) self.checked = v and true or false end end
 		if k == "SetNormalTexture" then return function(self, v) self.normalTexture = v end end
+		if k == "CreateTexture" then return function(self, n, layer)
+			local tx = Stub(n) tx.layer = layer
+			local l = rawget(self, "textures") or {} rawset(self, "textures", l) l[#l + 1] = tx
+			return tx
+		end end
+		if k == "SetTexture" then return function(self, v) self.file = v end end
+		if k == "GetTexture" then return function(self) return self.file end end
+		if k == "SetTexCoord" then return function(self, ...) self.coords = { ... } end end
+		if k == "SetSize" then return function(self, w, h) self.size = { w, h } end end
+		if k == "GetDrawLayer" then return function(self) return self.layer end end
 		if k == "HasFocus" then return function() return false end end
 		if k == "GetTop" or k == "GetBottom" then return function() return nil end end
 		if type(k) == "string" and k:match("^Get") then return function() return 0 end end
@@ -116,7 +126,12 @@ local function Client(name, guild, opts)
 		end
 		local f = Stub(fname)
 		f.kind, f.template, f.parent = kind, template, parent
-		if template == "WowScrollBoxList" then
+		if template == "CommunitiesFrameTabTemplate" then   -- as the game's: the frame (BORDER), the icon
+			local border = Stub() border.layer, border.file = "BORDER", "Interface\\SpellBook\\SpellBook-SkillLineTab"
+			f.Icon = Stub() f.Icon.layer = "ARTWORK"
+			f.templateFrame = border
+			f.GetRegions = function() return f.Icon, border end
+		elseif template == "WowScrollBoxList" then
 			f.rows = {}
 			f.SetDataProvider = function(self, dp)
 				self.dp = dp
@@ -663,10 +678,21 @@ ok(p1 and p1[1] == "TOP" and p1[2] == host.GuildBenefitsTab and p1[3] == "BOTTOM
 ok(tP.points[1][2] == tM and tD.points[1][2] == tP, "one under the other")
 local tL = Cc.env.NLRiketTabSuitelfg
 local lp = tL and tL.points[1]
-ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 6 and lp[5] == 0,
-	"Xnik's Dungeon Finder gets a tab to the right of the NL tab, close by")
-ok(tL.normalTexture == "Interface\\AddOns\\Nerdelandslaget_Riket\\media\\lfg128" and io.open(DIR .. "/media/lfg128.tga"),
-	"it wears Riket's own Dungeon Finder icon, not the game's silhouette: " .. tostring(tL.normalTexture))
+ok(tL and tL.shown and tL.parent == host and lp[1] == "LEFT" and lp[2] == tM and lp[3] == "RIGHT" and lp[4] == 10 and lp[5] == 0,
+	"Xnik's Dungeon Finder gets a tab to the right of the NL tab, with a little air between")
+ok(tL.Icon.file == "Interface\\AddOns\\Nerdelandslaget_Riket\\media\\lfg128" and io.open(DIR .. "/media/lfg128.tga"),
+	"it wears Riket's own Dungeon Finder icon, not the game's silhouette: " .. tostring(tL.Icon.file))
+local fr, fl = tL.frameRight, tL.frameLeft
+ok(tL.templateFrame.shown == false and fr and fl and fr.layer == "BORDER" and fl.layer == "BORDER"
+	and fr.file == tL.templateFrame.file and fl.file == fr.file,
+	"its frame without the hinges: the template's frame hidden, two halves of the same texture in its place")
+ok(fr.size[1] == 45 and fr.size[2] == 64 and fr.coords[1] == 19 / 64 and fr.coords[2] == 1
+	and fr.points[1][1] == "TOPLEFT" and fr.points[1][2] == tL and fr.points[1][3] == "TOP" and fr.points[1][4] == 0 and fr.points[1][5] == 11,
+	"the right half: the texture from the button's middle on, where the frame always was")
+ok(fl.size[1] == 45 and fl.coords[1] == 1 and fl.coords[2] == 19 / 64 and fl.coords[3] == 0 and fl.coords[4] == 1
+	and fl.points[1][1] == "TOPRIGHT" and fl.points[1][2] == tL and fl.points[1][3] == "TOP" and fl.points[1][5] == 11,
+	"the left half: the same right half, mirrored")
+ok(tM.templateFrame.shown ~= false and not tM.frameLeft, "the NL tab keeps the window's frame, hinges and all (they sit against the window)")
 tL.scripts.OnClick(tL)
 ok(Cc.lfgToggled == 1 and not tL.checked and panel.shown and tM.checked, "it opens the Dungeon Finder's own window, and leaves Riket's page as it was")
 tL.scripts.OnEnter(tL)
@@ -1133,11 +1159,15 @@ ok(not has(KP.prints, "in the guild window:"), "no errors: " .. tostring(KP.prin
 
 -- A client without any of the templates still builds, with plain stand-ins.
 local F = Client("Frida Fjell", "Nerdelandslaget II", { noTemplates = true, class = "MAGE" })
+F.env.Nerdelandslaget = { modules = { { key = "lfg", title = "Dungeon Finder", toggle = function() end } } }
 Advance(30)
 local okF, errF = pcall(function() F.ns.UI.Open(1) F.ns.UI.Open(2) F.ns.UI.Open(3) F.ns.UI.Refresh() end)
 ok(okF and F.env.NLRiketFrame and F.env.NLRiketFrame.shown, "without the templates it still builds: " .. tostring(errF))
 ok(F.env.NLRiketTabMembers.template == nil and F.ns.UI.pages[1].list.plain and F.ns.UI.pages[2].filter.standIn, "plain tabs, list and filter button")
 ok(not has(F.prints, "in the guild window:"), "and no errors: " .. tostring(F.prints[find(F.prints, "in the guild window:") or 0]))
+local fL = F.env.NLRiketTabSuitelfg
+ok(fL and fL.frameTex and fL.frameTex.shown == false and fL.frameLeft and fL.frameLeft.file == "Interface\\SpellBook\\SpellBook-SkillLineTab"
+	and fL.frameLeft.layer == "BACKGROUND", "a plain Dungeon Finder tab gets its frame without hinges too")
 
 -- Someone seen in a list from a relay before 1.4.3 (no F) is still kept, and shows as offline
 -- once that list is old.

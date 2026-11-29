@@ -1160,7 +1160,7 @@ function J.ShowTabs()
 	return J.GuildSelected(false)
 end
 
-J.SUITE_GAP = 6   -- between the NL tab and the Dungeon Finder's, beside it
+J.SUITE_GAP = 10   -- between the NL tab and the Dungeon Finder's, beside it: a little air
 
 function J.PlaceTabs()
 	local host = Host()
@@ -1175,7 +1175,7 @@ function J.PlaceTabs()
 		t:SetShown(show)
 	end
 	-- Xnik's modules (the Dungeon Finder) in a row to the right of the NL tab, Riket's first,
-	-- close by: the tab's frame reaches a few pixels past its right edge, so this leaves a sliver
+	-- with a little air between their frames
 	Safe("add the Nerdelandslaget suite's tabs", J.SuiteTabs)
 	local left = J.tabs[1]
 	for _, t in ipairs(J.suite or {}) do
@@ -1187,6 +1187,8 @@ function J.PlaceTabs()
 	if not show then J.Hide(false) end
 end
 
+local TAB_FRAME = "Interface\\SpellBook\\SpellBook-SkillLineTab"   -- the side tabs' frame
+
 -- One of our side tabs, drawn like the window's own.
 local function SideTab(i, spec)
 	local host = Host()
@@ -1197,9 +1199,10 @@ local function SideTab(i, spec)
 		t = CreateFrame("CheckButton", "NLRiketTab" .. spec.key, host)
 		t:SetSize(32, 32)
 		local bg = t:CreateTexture(nil, "BACKGROUND")
-		bg:SetTexture("Interface\\SpellBook\\SpellBook-SkillLineTab")
+		bg:SetTexture(TAB_FRAME)
 		bg:SetSize(64, 64)
 		bg:SetPoint("TOPLEFT", -3, 11)
+		t.frameTex = bg
 		t:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
 		t:SetCheckedTexture("Interface\\Buttons\\CheckButtonHilight")
 		local checked = t:GetCheckedTexture()
@@ -1223,6 +1226,37 @@ end
 -- missing or off, there are no such tabs. The Dungeon Finder's tab wears Riket's own icon in
 -- the NL tab's style (the NL disc with Xnik's role icons on it) instead of the game's.
 local SUITE_ICONS = { lfg = R.MEDIA .. "lfg128" }
+
+-- The side tabs' frame has two little hinges on its left that tuck behind the guild window's
+-- edge. Beside the NL tab they would stick out, so a suite tab draws its frame as the right
+-- half of the frame texture twice: as it is, and mirrored for the left half. The button's
+-- middle sits 19 of the texture's 64 from its left edge (the frame starts 3 left of the
+-- 32-wide button), and the frame reaches 11 above the button's top.
+local FRAME_MIDDLE = 19 / 64
+function UI.FrameWithoutHinges(t)
+	local old = t.frameTex
+	if not old then
+		for _, r in ipairs({ t:GetRegions() }) do
+			if IsTable(r) and r ~= t.Icon and r ~= t.IconOverlay and type(r.GetDrawLayer) == "function"
+				and r:GetDrawLayer() == "BORDER" then old = r break end
+		end
+	end
+	if not IsTable(old) then return false end
+	local file = old:GetTexture()
+	local layer = old:GetDrawLayer()
+	old:Hide()
+	t.frameRight = t:CreateTexture(nil, type(layer) == "string" and layer or "BORDER")
+	t.frameLeft = t:CreateTexture(nil, type(layer) == "string" and layer or "BORDER")
+	for _, tx in ipairs({ t.frameRight, t.frameLeft }) do
+		tx:SetTexture((type(file) == "string" or type(file) == "number") and file or TAB_FRAME)
+		tx:SetSize(64 * (1 - FRAME_MIDDLE), 64)
+	end
+	t.frameRight:SetPoint("TOPLEFT", t, "TOP", 0, 11)
+	t.frameRight:SetTexCoord(FRAME_MIDDLE, 1, 0, 1)
+	t.frameLeft:SetPoint("TOPRIGHT", t, "TOP", 0, 11)
+	t.frameLeft:SetTexCoord(1, FRAME_MIDDLE, 0, 1)   -- (left > right: mirrored)
+	return true
+end
 function UI.SuiteModules()
 	local suite = _G.Nerdelandslaget
 	local list = {}
@@ -1244,6 +1278,7 @@ function J.SuiteTabs()
 			local t = SideTab(0, { key = "Suite" .. m.key:gsub("%W", ""), label = label,
 				icon = SUITE_ICONS[m.key] or type(m.icon) == "string" and m.icon or "Interface\\Icons\\INV_Misc_GroupLooking", tip = m.desc })
 			t.suite = m
+			Safe("draw the " .. label .. " tab's frame", UI.FrameWithoutHinges, t)
 			t:SetScript("OnClick", function(self)
 				self:SetChecked(false)   -- (it opens a window of its own; no page of Riket's to mark)
 				Sound("IG_CHARACTER_INFO_TAB")
