@@ -1,0 +1,49 @@
+# On every push: the offline test with Xnik's suite loaded (through build.sh, which also builds
+# the zip), and tools/install.ps1 on Windows, installing into a fresh AddOns folder and over an
+# older install.
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq luajit zip > /dev/null
+          ./build.sh > /dev/null
+
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install with tools/install.ps1 (Windows PowerShell)
+        shell: pwsh
+        run: |
+          $addons = Join-Path $env:RUNNER_TEMP "World of Warcraft\_forever_\Interface\AddOns"
+          New-Item -ItemType Directory -Force -Path $addons | Out-Null
+          powershell -ExecutionPolicy Bypass -File tools\install.ps1 -AddOns $addons -WithSuite
+          if ($LASTEXITCODE -ne 0) { throw "first install failed" }
+          foreach ($d in "Nerdelandslaget_Riket", "Nerdelandslaget", "Nerdelandslaget_LFG") {
+            if (-not (Test-Path (Join-Path $addons "$d\$d.toc"))) { throw "$d is missing" }
+          }
+          # an older install: a file Riket no longer has, and a changed one
+          Set-Content -Path (Join-Path $addons "Nerdelandslaget_Riket\Old.lua") -Value "-- old"
+          Set-Content -Path (Join-Path $addons "Nerdelandslaget_Riket\Chat.lua") -Value "-- old"
+          powershell -ExecutionPolicy Bypass -File tools\install.ps1 -AddOns $addons
+          if ($LASTEXITCODE -ne 0) { throw "install over an older one failed" }
+          if (Test-Path (Join-Path $addons "Nerdelandslaget_Riket\Old.lua")) { throw "a stale file was left behind" }
+          if ((Get-FileHash Nerdelandslaget_Riket\Chat.lua).Hash -ne (Get-FileHash (Join-Path $addons "Nerdelandslaget_Riket\Chat.lua")).Hash) { throw "Chat.lua wasn't replaced" }
+          # a folder that isn't an AddOns folder is refused
+          powershell -ExecutionPolicy Bypass -File tools\install.ps1 -AddOns $env:RUNNER_TEMP
+          if ($LASTEXITCODE -eq 0) { throw "installed into a folder that isn't AddOns" }
+          Write-Host "install.ps1 works"
+          exit 0   # (the refused install above left a non-zero exit code behind)

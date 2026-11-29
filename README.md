@@ -21,9 +21,12 @@ Mer om bruk og kommandoer står i [Nerdelandslaget_Riket/README.md](Nerdelandsla
 
 ## For utviklere
 
+- `CLAUDE.md`: prosjektnotat for Claude: oversikt, regler, kommandoer og hvordan man releaser.
 - `Nerdelandslaget_Riket/`: selve addonen.
 - `tests/riket_test.lua`: en offline test som simulerer flere klienter i flere guilder. Kjør den med `luajit tests/riket_test.lua Nerdelandslaget_Riket`.
 - `build.sh`: lager zip-filen som legges ut under Releases: Riket, og Xnik sitt addon slik det var på commiten i `hans.lock`. Den sjekker at Xnik sine filer kompilerer og kjører testen med addonet hans lastet.
 - `hans.lock`: hvilken commit av Xnik sitt addon som er med.
 - `.github/workflows/hans-suite.yml`: sjekker Xnik sitt repo hver morgen. Har det kommet noe nytt, oppdaterer den `hans.lock`, bygger en ny zip og lager en release. Finnes hemmeligheten `CF_API_TOKEN` (Settings → Secrets and variables → Actions), lastes zip-filen også opp til CurseForge (`tools/curseforge_upload.py`). «Run workflow» under Actions kjører den med en gang. Skriver du noe i feltet «notes», blir det en vanlig Riket-release: teksten blir endringsloggen på GitHub og CurseForge. `.github/workflows/curseforge-check.yml` sjekker at CurseForge godtar nøkkelen, uten å laste opp noe.
+- `tools/install.ps1`: installerer Riket i AddOns-mappen på Windows og sjekker at hver fil er lik (`powershell -ExecutionPolicy Bypass -File tools\install.ps1`, med `-WithSuite` også Xnik sitt addon, og `-AddOns <mappe>` for en annen mappe).
+- `.github/workflows/test.yml`: kjører testene og prøver `install.ps1` på Windows ved hver push.
 - `tools/make_round.py`: lager de runde NL-ikonene i `media/`.

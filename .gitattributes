@@ -1,0 +1,10 @@
+*.lua text eol=lf
+*.toc text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.ps1 text eol=crlf
+*.tga binary
+*.png binary
+*.zip binary
