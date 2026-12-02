@@ -22,6 +22,8 @@
 --   X;skillLine;stamp;part;parts;recipes  my recipes in a profession (parts 0: not read yet);
 --                                         recipes: the first id, then each the step from the one
 --                                         before, in base 36, joined by ','
+--   M;guild;copper                        how much gold my character carries (1.7), now and then;
+--                                         no copper: I no longer share it, forget mine
 --
 -- A guild's relay is its member with Riket whose name sorts first among those heard in the last
 -- 150 seconds. Only the relay repeats its guild's /g and roster, so every line crosses once
@@ -58,6 +60,8 @@ local DEFAULTS = {
 	-- discord = "name": this player's Discord name, for every character on the account. Riket
 	-- stays off until it is set.
 	discords = {},        -- [character] = Discord name, as each one's Riket says it
+	gold = {},            -- [name] = { g = guild, c = copper, t = when heard }: the war chest
+	shareGold = true,     -- we tell the others how much gold we carry (/riket gold off)
 	crafters = {},        -- [name] = { guild, class, level, profs = { [skillLine] = { rank, max } }, links, t }
 	recipes = {},         -- [name] = { [skillLine] = { s = recipes as X sends them, n = how many, t } }
 	chatLog = {},         -- the last lines of every guild's /g, for the window
@@ -515,8 +519,123 @@ function R.Hello()
 	if g then
 		R.lastHello = "H;" .. g .. ";" .. R.VERSION .. ";" .. (R.Discord() or "")
 		R.Send(R.lastHello, "H")
+		R.hellos = (R.hellos or 0) + 1
+		if R.hellos % R.GOLD_EVERY == 1 then R.SendGold() end
 	end
 end
+
+---------------------------------------------------------------------------
+-- The war chest: every Riket says how much gold its character carries, and everyone adds up
+-- the last we heard from each (from the last R.GOLD_KEEP seconds), offline ones too.
+---------------------------------------------------------------------------
+
+R.GOLD_EVERY = 5               -- with every 5th hello (and soon after the gold changes)
+R.GOLD_KEEP = 60 * 86400       -- a character not heard from in 60 days is left out
+R.GOLD_MAX = 99999999999       -- the most a character can carry (9,999,999g 99s 99c)
+
+local function CleanCopper(c)
+	c = tonumber(R.Plain(c))
+	if not c or c ~= c or c < 0 or c > R.GOLD_MAX then return nil end
+	return math.floor(c)
+end
+
+function R.MyMoney()
+	if type(GetMoney) ~= "function" then return nil end
+	local ok, c = pcall(GetMoney)
+	return ok and CleanCopper(c) or nil
+end
+
+-- What we know of our own: kept with the others, so the sum counts us too.
+local function KeepMine()
+	local me, g, c = R.Me(), R.MyGuild(), R.MyMoney()
+	if not me or not R.db then return nil end
+	if not g or not c or not R.db.shareGold then
+		R.db.gold[me] = nil
+		return nil
+	end
+	R.db.gold[me] = { g = g, c = c, t = time() }
+	return g, c
+end
+
+function R.SendGold()
+	if not R.ready then return end
+	local g, c = KeepMine()
+	if g then
+		R.Send("M;" .. g .. ";" .. c, "M")
+	elseif R.MyGuild() and not R.db.shareGold then
+		R.Send("M;" .. R.MyGuild() .. ";", "M")   -- forget mine
+	end
+	R.Changed("gold")
+end
+
+R.Handle("M", function(rest, who)
+	local f = R.Split(rest, 2)
+	if not f then return end
+	local g, c = R.CleanGuild(f[1]), CleanCopper(f[2])
+	if g and f[2] == "" then   -- that player has stopped sharing
+		R.db.gold[who] = nil
+		R.Changed("gold", who)
+		return
+	end
+	if not g or not c then return end
+	R.db.gold[who] = { g = g, c = c, t = time() }
+	R.Changed("gold", who)
+end)
+
+-- The war chest: copper in all, and how many characters it is from.
+function R.GoldTotal()
+	if not R.db then return 0, 0 end
+	KeepMine()
+	local sum, n, now = 0, 0, time()
+	for name, e in pairs(R.db.gold) do
+		if type(e) ~= "table" or type(e.c) ~= "number" or now - (e.t or 0) > R.GOLD_KEEP then
+			R.db.gold[name] = nil
+		else
+			sum, n = sum + e.c, n + 1
+		end
+	end
+	return sum, n
+end
+
+-- How many have Riket online right now (us too), and per guild.
+function R.RiketOnline()
+	local n, per, now = 0, {}, time()
+	local mine = R.MyGuild()
+	if R.ready and mine then n, per[mine] = 1, 1 end
+	for _, p in pairs(R.peers) do
+		if now - p.t <= R.PEER_FOR then
+			n = n + 1
+			per[p.guild] = (per[p.guild] or 0) + 1
+		end
+	end
+	return n, per
+end
+
+-- 1234567 -> "1,234,567"
+function R.Thousands(n)
+	local s = tostring(math.floor(n or 0))
+	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (out:gsub("^,", ""))
+end
+
+-- Copper as gold: "1,234g", or with silver and copper too ("1,234g 5s 6c") when full.
+function R.FormatGold(copper, full)
+	copper = math.floor(copper or 0)
+	local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+	if not full then return R.Thousands(g) .. "g" end
+	return ("%sg %ds %dc"):format(R.Thousands(g), s, c)
+end
+
+-- Soon after the gold changes (a loot, a repair), but at most once in 30 seconds.
+local goldSoon = false
+R.On("PLAYER_MONEY", function()
+	if goldSoon or not R.ready then return end
+	goldSoon = true
+	C_Timer.After(30, function()
+		goldSoon = false
+		R.SendGold()
+	end)
+end)
 
 ---------------------------------------------------------------------------
 -- Start

@@ -526,6 +526,104 @@ local function MemberMenu(row)
 	end)
 end
 
+---------------------------------------------------------------------------
+-- The war chest and how many have Riket: in the Members page's bottom bar, left of the credit
+---------------------------------------------------------------------------
+
+local COIN = "|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t"
+local EPIC_MOUNT = 1000 * 10000   -- copper: epic riding and the mount
+local RESPEC = 50 * 10000         -- copper: the dearest respec
+
+UI.QUIPS = {
+	"Nobody has asked for a loan. Yet.",
+	"Split evenly, that's %s each. Please don't.",
+	"The goblins in Booty Bay have started taking notes.",
+	"Not counting the mailboxes. Or the alts we pretend we don't have.",
+	"Or %s respecs, for when the talent build was a mistake.",
+	"Kept in our own bags, not a guild bank. Very trusting of us.",
+	"One day it will all go on Arcanite Reapers.",
+	"Somewhere a nerd is still saving up for their first mount.",
+}
+
+function UI.Quip(sum, n, i)
+	i = i or math.random(#UI.QUIPS)
+	local q = UI.QUIPS[i]
+	if q:find("each") then return q:format(R.FormatGold(n > 0 and sum / n or 0)) end
+	if q:find("respecs") then return q:format(R.Thousands(sum / RESPEC)) end
+	return q
+end
+
+function UI.ChestTip(owner)
+	local sum, n = R.GoldTotal()
+	GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+	GameTooltip:SetText("The nerds' war chest", 1, 1, 1)
+	if n == 0 then
+		GameTooltip:AddLine("Nobody's gold heard yet. Empty pockets, or shy nerds.", 1, 0.82, 0, true)
+	else
+		GameTooltip:AddLine(COIN .. " " .. R.FormatGold(sum, true), 1, 0.82, 0)
+		GameTooltip:AddLine(("in the bags of %d %s with Riket"):format(n, n == 1 and "nerd" or "nerds"), 1, 1, 1)
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(("Enough for %s epic mounts."):format(R.Thousands(sum / EPIC_MOUNT)), 1, 0.82, 0, true)
+		GameTooltip:AddLine(UI.Quip(sum, n), 1, 0.82, 0, true)
+	end
+	GameTooltip:AddLine(" ")
+	GameTooltip:AddLine("Each nerd's last known gold, from everyone with Riket in the last 60 days.", 0.6, 0.6, 0.6, true)
+	if not R.db.shareGold then
+		GameTooltip:AddLine("You don't share yours. /riket gold on to chip in.", 0.6, 0.6, 0.6, true)
+	end
+	GameTooltip:Show()
+end
+
+function UI.UsersTip(owner)
+	local online, per = R.RiketOnline()
+	local _, known = R.GoldTotal()
+	GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+	GameTooltip:SetText("Nerds with Riket", 1, 1, 1)
+	GameTooltip:AddLine(("%d online right now"):format(online), 1, 0.82, 0)
+	for _, g in ipairs(R.Guilds()) do
+		if per[g] then GameTooltip:AddLine(("   %s: %d"):format(g, per[g]), 1, 1, 1) end
+	end
+	GameTooltip:AddLine(("%d seen in the last 60 days"):format(math.max(known, online)), 1, 0.82, 0)
+	GameTooltip:Show()
+end
+
+local function Chest(page)
+	local function Part(font)
+		local b = CreateFrame("Button", nil, page)
+		b.text = Text(b, font, "RIGHT")
+		b.text:SetPoint("RIGHT")
+		b:SetHeight(16)
+		b:SetScript("OnLeave", HideTip)
+		return b
+	end
+	local function Dot()
+		local d = Text(page, "GameFontDisableSmall")
+		d:SetText("·")
+		return d
+	end
+	local dot2 = Dot()
+	dot2:SetPoint("RIGHT", frame.credit, "LEFT", -8, 0)
+	local users = Part("GameFontHighlightSmall")
+	users:SetPoint("RIGHT", dot2, "LEFT", -8, 0)
+	users:SetScript("OnEnter", UI.UsersTip)
+	local dot1 = Dot()
+	dot1:SetPoint("RIGHT", users, "LEFT", -8, 0)
+	local gold = Part("GameFontNormalSmall")
+	gold:SetPoint("RIGHT", dot1, "LEFT", -8, 0)
+	gold:SetScript("OnEnter", UI.ChestTip)
+	page.gold, page.users = gold, users
+
+	function page:RefreshChest()
+		local sum = R.GoldTotal()
+		local online = R.RiketOnline()
+		gold.text:SetText(COIN .. " " .. R.FormatGold(sum))
+		users.text:SetText(("%d with Riket"):format(online))
+		gold:SetWidth(gold.text:GetStringWidth() + 2)
+		users:SetWidth(users.text:GetStringWidth() + 2)
+	end
+	return gold
+end
+
 local function BuildMembers(page, width)
 	local cols = Columns(MEMBER_SPEC, width)
 	page.headers = Headers(page, cols, function(key)
@@ -585,6 +683,8 @@ local function BuildMembers(page, width)
 	local hint = Text(page, "GameFontDisableSmall")
 	hint:SetPoint("LEFT", offline.label, "RIGHT", 16, 0)
 	hint:SetText("Click a column to sort   ·   Right-click a name for more")
+	local chest = Chest(page)
+	hint:SetPoint("RIGHT", chest, "LEFT", -16, 0)   -- (cut short rather than under the war chest)
 
 	function page:Refresh()
 		local items, hidden = {}, 0
@@ -611,6 +711,7 @@ local function BuildMembers(page, width)
 		SortMembers(items, s.key, s.desc)
 		MarkSort(self.headers, s.key, s.desc)
 		list:SetItems(items)
+		self:RefreshChest()
 	end
 end
 
@@ -1647,7 +1748,7 @@ R.OnChange(function(what, e)
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
 	if not frame or not frame:IsShown() then return end
-	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" then
+	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" then
 		UI.Refresh()
 	end
 end)
@@ -1830,6 +1931,10 @@ SlashCmdList.NLRIKET = function(msg)
 	elseif cmd == "button" then
 		R.db.mapButton = not R.db.mapButton
 		UI.MapButton()
+	elseif cmd == "gold off" or cmd == "gold on" then
+		R.db.shareGold = cmd == "gold on"
+		R.SendGold()
+		R.Print(R.db.shareGold and "you share your gold in the war chest again" or "you no longer share your gold: the others forget it")
 	elseif cmd == "debug" then
 		R.db.debug = not R.db.debug
 		R.Print("debug " .. (R.db.debug and "on" or "off"))
@@ -1846,7 +1951,7 @@ SlashCmdList.NLRIKET = function(msg)
 		end
 		R.Print("my recipes read: " .. (#mine > 0 and table.concat(mine, ", ") or "none yet (open a profession window)"))
 	else
-		R.Print("/riket  opens Riket in the guild window (J)   ·   /riket members | professions | discord | check | button | status | debug")
+		R.Print("/riket  opens Riket in the guild window (J)   ·   /riket members | professions | discord | check | button | gold on|off | status | debug")
 		R.Print(GREY .. TITLE .. " v" .. tostring(R.VERSION) .. "   ·   " .. CREDIT .. "|r")
 	end
 end

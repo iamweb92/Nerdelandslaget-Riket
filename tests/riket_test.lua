@@ -98,6 +98,7 @@ local function Client(name, guild, opts)
 	env.time = function() return now end
 	env.GetTime = function() return now end
 	env.date = function(fmt, t) return os.date(fmt, t or now) end
+	env.GetMoney = function() return c.money or opts.money or 0 end
 	c.prints = {}
 	env.print = function(...) c.printed = (c.printed or 0) + 1 c.prints[#c.prints + 1] = table.concat({ ... }, " ") end
 	env.C_Timer = {
@@ -1201,6 +1202,76 @@ if HANS then
 	local okClick, errClick = pcall(hl.scripts.OnClick, hl)
 	ok(okClick and not has(Hn.prints, "in the guild window:"), "and clicking it runs his module without errors: " .. tostring(errClick) .. " " .. tostring(Hn.prints[find(Hn.prints, "in the guild window:") or 0]))
 end
+
+-- The war chest (1.7): every Riket says how much gold it carries, everyone adds up the last
+-- heard from each; and how many have Riket online.
+local GA = Client("Gull Gunnar", "Nerdelandslaget", { money = 12345678 })
+local GB = Client("Rik Rita", "Nørdeklubben", { money = 5000000, class = "MAGE" })
+Advance(30)
+local function Gold(c, who) local e = c.R.db.gold[who] return e and e.c end
+ok(Gold(GA, "Rik Rita") == 5000000 and Gold(GB, "Gull Gunnar") == 12345678, "each Riket hears the others' gold, across guilds")
+ok((GA.R.db.gold["Rik Rita"] or {}).g == "Nørdeklubben", "with their guild")
+local sum, n = GA.R.GoldTotal()
+ok(sum == 17345678 and n >= 2 and Gold(GA, "Gull Gunnar") == 12345678, "the sum counts ourselves too: " .. tostring(sum))
+ok(GA.R.FormatGold(12345678) == "1,234g" and GA.R.FormatGold(12345678, true) == "1,234g 56s 78c" and GA.R.FormatGold(0) == "0g",
+	"gold reads as gold: " .. GA.R.FormatGold(12345678, true))
+ok(GA.R.Thousands(1234567) == "1,234,567" and GA.R.Thousands(123456) == "123,456" and GA.R.Thousands(100) == "100", "with thousands separated")
+
+-- The gold changes: told once, within half a minute, however many times it changes.
+local function GCount(c) local k = 0 for _, t in ipairs(c.sent) do if t:sub(1, 2) == "M;" then k = k + 1 end end return k end
+local before = GCount(GB)
+GB.money = 15000000
+GB.Fire("PLAYER_MONEY") GB.Fire("PLAYER_MONEY") GB.Fire("PLAYER_MONEY")
+Advance(35)
+ok(Gold(GA, "Rik Rita") == 15000000 and GCount(GB) == before + 1, "a change of gold is told once: " .. (GCount(GB) - before))
+
+-- Nonsense is dropped; a guild outside the network too.
+local function Fake(text) GA.Fire("CHAT_MSG_ADDON", "NLRIKET1", text, "CHANNEL", "Fake Faker-Realm") end
+Fake("M;Nerdelandslaget;lots") Fake("M;Nerdelandslaget;-5") Fake("M;Nerdelandslaget;999999999999") Fake("M;Some Other Guild;100")
+ok(GA.R.db.gold["Fake Faker"] == nil, "no gold from nonsense or outside the network")
+Fake("M;Nerdelandslaget;12.7")
+ok(Gold(GA, "Fake Faker") == 12, "whole copper only")
+
+-- Nobody heard from in 60 days is left out.
+GA.R.db.gold["Gammel Gubbe"] = { g = "Nerdelandslaget", c = 99990000, t = GA.env.time() - 61 * 86400 }
+local sum2 = GA.R.GoldTotal()
+ok(GA.R.db.gold["Gammel Gubbe"] == nil and sum2 == 12345678 + 15000000 + 12, "gold not heard of in 60 days is forgotten: " .. sum2)
+
+-- /riket gold off: the others forget ours; on: they hear it again.
+GB.env.SlashCmdList.NLRIKET("gold off")
+Advance(5)
+ok(Gold(GA, "Rik Rita") == nil and Gold(GB, "Rik Rita") == nil, "/riket gold off: our gold is forgotten everywhere")
+Advance(300)
+ok(Gold(GA, "Rik Rita") == nil, "and isn't sent again with the hellos")
+GB.env.SlashCmdList.NLRIKET("gold on")
+Advance(5)
+ok(Gold(GA, "Rik Rita") == 15000000, "/riket gold on: shared again")
+
+-- How many have Riket online, per guild.
+local online, per = GA.R.RiketOnline()
+ok(online >= 2 and per["Nerdelandslaget"] >= 1 and per["Nørdeklubben"] >= 1, "how many have Riket online, per guild")
+
+-- In the window: the war chest and the count left of the credit, each with a tooltip.
+GA.ns.UI.Open(1)
+local mp = GA.ns.UI.pages[1]
+local sumNow = GA.R.GoldTotal()
+ok(mp.gold and mp.gold.text.text:find(GA.R.FormatGold(sumNow), 1, true) and mp.gold.text.text:find("UI-GoldIcon", 1, true),
+	"the war chest shows in the bottom bar: " .. tostring(mp.gold and mp.gold.text.text))
+ok(mp.users and mp.users.text.text == ("%d with Riket"):format(online), "and how many have Riket: " .. tostring(mp.users and mp.users.text.text))
+mp.gold.scripts.OnEnter(mp.gold)
+local tl = GA.env.GameTooltip.tlines
+ok(tl[1] == "The nerds' war chest" and has(tl, GA.R.FormatGold(sumNow, true)) and has(tl, "epic mounts"), "the war chest's tooltip: the sum to the copper, in epic mounts")
+mp.users.scripts.OnEnter(mp.users)
+tl = GA.env.GameTooltip.tlines
+ok(tl[1] == "Nerds with Riket" and has(tl, online .. " online right now") and has(tl, "Nørdeklubben: "), "the count's tooltip, per guild")
+ok(GA.ns.UI.Quip(2000000, 2, 2) == "Split evenly, that's 100g each. Please don't." and GA.ns.UI.Quip(10000000, 1, 5):find("^Or 20 respecs"),
+	"the quips fill in their numbers")
+for i = 1, #GA.ns.UI.QUIPS do ok(type(GA.ns.UI.Quip(sumNow, 2, i)) == "string", "quip " .. i .. " works") end
+-- A new gold refreshes it while the window is open.
+GB.money = 25000000
+GB.Fire("PLAYER_MONEY")
+Advance(35)
+ok(mp.gold.text.text:find(GA.R.FormatGold((GA.R.GoldTotal())), 1, true) and Gold(GA, "Rik Rita") == 25000000, "and follows new gold while open")
 
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })
