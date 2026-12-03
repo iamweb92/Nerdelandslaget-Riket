@@ -82,9 +82,7 @@ er en ene et ei jeg meg mitt på pa som til for fra har is an my
 local PIECES = { bs = true, lw = true, jc = true, fa = true, dk = true, dh = true, wl = true, dd = true }
 for w in pairs(PR.NOT_NAMES) do if #w >= 3 then PIECES[w] = true end end
 
-local function Fold(s)   -- lower case, Æ Ø Å too (lower() knows only A to Z)
-	return (s:lower():gsub("\195\134", "\195\166"):gsub("\195\152", "\195\184"):gsub("\195\133", "\195\165"))
-end
+local Fold = R.Fold   -- lower case, Æ Ø Å too
 
 local function RunTogether(word)
 	local n = #word

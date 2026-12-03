@@ -24,6 +24,9 @@
 --                                         before, in base 36, joined by ','
 --   M;guild;copper                        how much gold my character carries (1.7), now and then;
 --                                         no copper: I no longer share it, forget mine
+--   T;guild;stamp;part;parts;entries      the public guild notes in that guild (1.8), sent by its
+--                                         relay with F; entries: name,note joined by '/', a '/'
+--                                         in a note sent as '\'. Officer notes never travel.
 --
 -- A guild's relay is its member with Riket whose name sorts first among those heard in the last
 -- 150 seconds. Only the relay repeats its guild's /g and roster, so every line crosses once
@@ -60,6 +63,7 @@ local DEFAULTS = {
 	-- discord = "name": this player's Discord name, for every character on the account. Riket
 	-- stays off until it is set.
 	discords = {},        -- [character] = Discord name, as each one's Riket says it
+	notes = {},           -- [name] = { g = guild, n = public guild note }: every guild's notes, for the search
 	gold = {},            -- [name] = { g = guild, c = copper, t = when heard }: the war chest
 	shareGold = true,     -- we tell the others how much gold we carry (/riket gold off)
 	crafters = {},        -- [name] = { guild, class, level, profs = { [skillLine] = { rank, max } }, links, t }
@@ -225,6 +229,12 @@ function R.Cut(s, max)
 end
 
 -- The first n - 1 ';' fields of s and the rest of it as field n; nil if s has fewer.
+-- Lower case for searching, Æ Ø Å too (lower() knows only A to Z).
+function R.Fold(s)
+	if type(s) ~= "string" then return "" end
+	return (s:lower():gsub("\195\134", "\195\166"):gsub("\195\152", "\195\184"):gsub("\195\133", "\195\165"))
+end
+
 function R.Split(s, n)
 	if type(s) ~= "string" then return nil end
 	local out, pos = {}, 1

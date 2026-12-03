@@ -515,6 +515,17 @@ local function SayOffline(m)
 	R.Print(m.unknown and (m.name .. " is offline.") or (m.name .. " is offline (last online " .. Ago(m.seen) .. " ago)."))
 end
 
+-- Does a member match the search q (folded to lower case)? By name or Discord name, or by their
+-- guild note or officer note: then the second value is the note, to show in the list.
+function UI.MemberMatches(m, q)
+	local function In(s) return s and R.Fold(s):find(q, 1, true) ~= nil end
+	if In(m.name) or In(m.discord) then return true, nil end
+	local note, officer = M.NoteOf(m.name), M.OfficerNoteOf(m.name)
+	if In(note) then return true, note end
+	if In(officer) then return true, "Officer note: " .. officer end
+	return false
+end
+
 local function MemberMenu(row)
 	local m = row.item
 	if not m then return end
@@ -652,6 +663,9 @@ local function BuildMembers(page, width)
 			local lines = { m.guild }
 			if m.rank then lines[#lines + 1] = "Rank: " .. m.rank end
 			if m.discord then lines[#lines + 1] = "Discord: " .. m.discord end
+			local note, officer = M.NoteOf(m.name), M.OfficerNoteOf(m.name)
+			if note then lines[#lines + 1] = "Note: " .. note end
+			if officer then lines[#lines + 1] = "Officer note: " .. officer end
 			if m.offline then
 				lines[#lines + 1] = OfflineFor(m)
 				Tip(self, m.name, lines)
@@ -668,7 +682,11 @@ local function BuildMembers(page, width)
 		row.guild:SetText(GuildTag(m.guild))
 		row.rank:SetText(m.rank or "")
 		row.discord:SetText(m.discord or "")
-		row.zone:SetText(m.offline and (m.unknown and "Offline" or ("Offline " .. Ago(m.seen))) or m.zone or "")
+		if m.found then   -- found by a note: the note, where the zone was
+			row.zone:SetText(GREY .. m.found .. "|r")
+		else
+			row.zone:SetText(m.offline and (m.unknown and "Offline" or ("Offline " .. Ago(m.seen))) or m.zone or "")
+		end
 	end, "Nobody online yet. Members of the other guilds show once one of them with Riket is online.")
 	list:SetPoint("TOPLEFT", 0, -26)
 	list:SetPoint("BOTTOMRIGHT")
@@ -680,33 +698,64 @@ local function BuildMembers(page, width)
 	end, "Members who were online in the last 30 days, greyed out, with how long since.")
 	offline:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 10, 2)
 	page.offline = offline
+	local search = Input(page)
+	search:SetSize(160, 20)
+	search:SetPoint("LEFT", offline.label, "RIGHT", 16 + (search.pad or 0), -1)
+	search.hint = Text(search, "GameFontDisableSmall")
+	search.hint:SetPoint("LEFT", 6 - (search.pad or 0), 0)
+	search.hint:SetText("Search name, Discord, note")
+	search:SetScript("OnTextChanged", function(self)
+		self.hint:SetShown((self:GetText() or "") == "")
+		page:Refresh()
+	end)
+	search:SetScript("OnEscapePressed", function(self) self:SetText("") self:ClearFocus() end)
+	search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	search:SetScript("OnEnter", function(self)
+		Tip(self, "Search", { "Names, Discord names and guild notes in every nerd guild, offline players too.",
+			"Officer notes too, in your own guild, if your rank can read them." }, nil, "ANCHOR_TOP")
+	end)
+	search:SetScript("OnLeave", HideTip)
+	page.search = search
 	local hint = Text(page, "GameFontDisableSmall")
-	hint:SetPoint("LEFT", offline.label, "RIGHT", 16, 0)
+	hint:SetPoint("LEFT", search, "RIGHT", 16, 1)
 	hint:SetText("Click a column to sort   ·   Right-click a name for more")
 	local chest = Chest(page)
 	hint:SetPoint("RIGHT", chest, "LEFT", -16, 0)   -- (cut short rather than under the war chest)
 
 	function page:Refresh()
 		local items, hidden = {}, 0
+		local q = R.Fold(strtrim(search:GetText() or ""))
+		local function Add(m)
+			if q == "" then items[#items + 1] = m return end
+			local hit, found = UI.MemberMatches(m, q)
+			if hit then
+				m.found = found
+				items[#items + 1] = m
+			end
+		end
 		for _, g in ipairs(R.Guilds()) do
 			local e = M.Get(g)
 			if e then
 				for _, m in ipairs(e.list) do
-					items[#items + 1] = { name = m.name, level = m.level, class = m.class, zone = m.zone, guild = g,
-						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name) }
+					Add({ name = m.name, level = m.level, class = m.class, zone = m.zone, guild = g,
+						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name) })
 				end
 			end
 		end
 		for _, m in ipairs(M.Offline()) do
-			if R.db.memberOffline then
+			if R.db.memberOffline or q ~= "" then   -- (a search looks among who is offline too)
 				m.offline, m.discord = true, R.DiscordOf(m.name)
-				items[#items + 1] = m
+				Add(m)
 			else
 				hidden = hidden + 1
 			end
 		end
-		list.empty:SetText(hidden > 0 and "Nobody online right now. Tick \"Show offline players\" to see everyone."
-			or "Nobody online yet. Members of the other guilds show once one of them with Riket is online.")
+		if q ~= "" then
+			list.empty:SetText("Nobody's name, Discord name or guild note holds \"" .. strtrim(search:GetText()) .. "\".")
+		else
+			list.empty:SetText(hidden > 0 and "Nobody online right now. Tick \"Show offline players\" to see everyone."
+				or "Nobody online yet. Members of the other guilds show once one of them with Riket is online.")
+		end
 		local s = R.db.memberSort
 		SortMembers(items, s.key, s.desc)
 		MarkSort(self.headers, s.key, s.desc)

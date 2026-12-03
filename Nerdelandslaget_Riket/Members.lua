@@ -8,6 +8,8 @@
 -- when each was last online. Our own guild's come from the roster; each other guild's relay
 -- sends its members offline within the last 30 days (F) when the channel has room, and anyone
 -- seen in an online list is kept too, so a relay from before 1.4.3 still fills it in part.
+-- Guild notes (1.8), for the Members page's search: our own guild's from the roster, each other
+-- guild's public notes from its relay (T), sent with F. Officer notes stay in their own guild.
 
 local ADDON_NAME, ns = ...
 local R = ns.R
@@ -23,12 +25,42 @@ M.OFFLINE_DAYS = 30       -- members offline longer are neither sent nor shown
 M.OFFLINE_EVERY = 900     -- a relay sends who is offline this often
 M.OFFLINE_GAP = 180       -- and not again sooner, however many come online
 M.OFFLINE_PARTS_MAX = 40  -- about 280 members, the most recent
+M.NOTE_PARTS_MAX = 16     -- about 90 guild notes, online members' first, then the most recent
 
 M.guilds = {}        -- [guild] = { list = { { name, level, class, zone, rank, rankIndex } }, online, members, t, own, ranks, stamp, from }
 local assembling = {} -- [guild] = { stamp, from, parts, got, n }
 local rankNames = {}  -- [guild] = { [index] = name }, from N
 local rankDigits = {} -- [guild] = { stamp, from, digits }, from G, until the list it belongs to is in
 local offAssembling = {} -- [guild] = { stamp, from, parts, got, n }, for F
+local noteAssembling = {} -- [guild] = { stamp, from, parts, got, n }, for T
+M.officer = {}            -- [name] = officer note: our own guild's, if our rank may read them; never sent
+
+-- A guild note safe to keep, send and show: no separators, escape codes or control characters,
+-- trimmed, at most 31 bytes (the game's limit). Nil if nothing is left.
+local function CleanNote(s)
+	if type(s) ~= "string" or R.IsSecret(s) then return nil end
+	s = s:gsub("[;|\\%c]", ""):match("^%s*(.-)%s*$")
+	s = R.Cut(s, 31)
+	return s ~= "" and s or nil
+end
+M.CleanNote = CleanNote
+
+-- A member's public guild note, from any guild, or nil.
+function M.NoteOf(name)
+	local k = R.db and R.db.notes[name]
+	return type(k) == "table" and k.n or nil
+end
+
+-- A member's officer note (our own guild only, and only if our rank may read them), or nil.
+function M.OfficerNoteOf(name) return M.officer[name] end
+
+-- Guild g's notes are now these ([name] = note); the ones it had before are forgotten.
+local function SetNotes(g, notes)
+	for name, k in pairs(R.db.notes) do
+		if type(k) ~= "table" or k.g == g then R.db.notes[name] = nil end
+	end
+	for name, n in pairs(notes) do R.db.notes[name] = { g = g, n = n } end
+end
 
 -- A rank name safe to send and to show: no separators, no escape codes, at most 20 bytes.
 local function CleanRank(s)
@@ -82,6 +114,9 @@ function M.Prune()
 	for name, k in pairs(R.db.roster) do
 		if type(k) ~= "table" or not k.s or k.s < limit then R.db.roster[name] = nil end
 	end
+	for name in pairs(R.db.notes) do   -- (and the notes of those forgotten)
+		if not R.db.roster[name] then R.db.notes[name] = nil end
+	end
 end
 
 -- Members of the guilds who are offline, last online within OFFLINE_DAYS: { name, guild, level,
@@ -124,13 +159,14 @@ function M.ReadOwn()
 	local total = Plain((GetNumGuildMembers())) or 0
 	local list, offline, ranks = {}, {}, {}
 	for i = 1, total do
-		local ok, name, rank, rankIndex, level, _, zone, _, _, online, _, class = pcall(GetGuildRosterInfo, i)
+		local ok, name, rank, rankIndex, level, _, zone, note, officer, online, _, class = pcall(GetGuildRosterInfo, i)
 		name = ok and R.Name(Plain(name))
 		if name then
 			rank, rankIndex = Plain(rank), Plain(rankIndex)
 			if type(rankIndex) ~= "number" then rankIndex = nil end
 			if rankIndex and not ranks[rankIndex] then ranks[rankIndex] = CleanRank(rank) end
-			local m = { name = name, level = Plain(level), class = Plain(class), rank = rank, rankIndex = rankIndex }
+			local m = { name = name, level = Plain(level), class = Plain(class), rank = rank, rankIndex = rankIndex,
+				note = CleanNote(Plain(note)), officer = CleanNote(Plain(officer)) }
 			if Plain(online) then
 				m.zone = Plain(zone)
 				list[#list + 1] = m
@@ -148,6 +184,14 @@ function M.ReadOwn()
 	if R.db and #list > 0 then   -- (a roster still loading lists nobody, not even us)
 		Replace(g, list, offline)
 		if next(ranks) then R.db.ranks[g] = ranks end
+		local notes, officer = {}, {}
+		for _, l in ipairs({ list, offline }) do
+			for _, m in ipairs(l) do
+				notes[m.name], officer[m.name] = m.note, m.officer
+			end
+		end
+		SetNotes(g, notes)
+		M.officer = officer
 	end
 	if not R.fullName then R.FindMyName() end
 	return M.guilds[g]
@@ -296,6 +340,30 @@ function M.SendOffline()
 	for i = 1, #parts do
 		R.Send(("F;%s;%d;%d;%d;%s"):format(g, offStamp, i, #parts, parts[i]), "F" .. i, true)
 	end
+	M.SendNotes(own, g, offStamp)
+end
+
+-- Our guild's public notes, for the other guilds' search: online members' first, then who is
+-- offline, most recent first. Sent with who is offline, after it.
+function M.SendNotes(own, g, st)
+	local budget = R.MAX_BYTES - #("T;%s;%d;99;99;"):format(g, st)
+	local parts, cur = {}, {}
+	for _, l in ipairs({ own.list, own.offline }) do
+		for _, m in ipairs(l) do
+			if m.note and #parts < M.NOTE_PARTS_MAX then
+				local e = m.name .. "," .. m.note:gsub("/", "\\")
+				if #cur > 0 and #table.concat(cur, "/") + 1 + #e > budget then
+					parts[#parts + 1] = table.concat(cur, "/")
+					cur = {}
+				end
+				if #parts < M.NOTE_PARTS_MAX then cur[#cur + 1] = e end
+			end
+		end
+	end
+	if #parts < M.NOTE_PARTS_MAX then parts[#parts + 1] = table.concat(cur, "/") end   -- (no notes still says so)
+	for i = 1, #parts do
+		R.Send(("T;%s;%d;%d;%d;%s"):format(g, st, i, #parts, parts[i]), "T" .. i, true)
+	end
 end
 
 -- Puts the G digits on the list they belong to (same sender, same round), once both are in.
@@ -380,6 +448,35 @@ R.Handle("F", function(rest, who)
 	offAssembling[g] = nil
 	local e = M.Get(g)
 	Replace(g, e and e.list or {}, all)
+	R.Changed("members")
+end)
+
+R.Handle("T", function(rest, who)
+	local f = R.Split(rest, 5)
+	if not f then return end
+	local g = R.CleanGuild(f[1])
+	local st, part, parts = tonumber(f[2]), tonumber(f[3]), tonumber(f[4])
+	if not g or g == R.MyGuild() or not st or not part or not parts or part < 1 or part > parts or parts > M.NOTE_PARTS_MAX then return end
+	local a = noteAssembling[g]
+	if not a or a.stamp ~= st or a.from ~= who or a.parts ~= parts then
+		a = { stamp = st, from = who, parts = parts, got = {}, n = 0 }
+		noteAssembling[g] = a
+	end
+	if a.got[part] then return end
+	local notes = {}
+	for e in f[5]:gmatch("[^/]+") do
+		local name, note = e:match("^([^,|]+),(.+)$")
+		note = note and CleanNote((note:gsub("\\", "/")))
+		if name and note then notes[name] = note end
+	end
+	a.got[part], a.n = notes, a.n + 1
+	if a.n < a.parts then return end
+	local all = {}
+	for i = 1, a.parts do
+		for name, note in pairs(a.got[i]) do all[name] = note end
+	end
+	noteAssembling[g] = nil
+	SetNotes(g, all)
 	R.Changed("members")
 end)
 

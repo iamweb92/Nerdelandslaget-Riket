@@ -225,7 +225,8 @@ local function Client(name, guild, opts)
 	env.GetGuildRosterInfo = function(i)
 		local r = roster[i]
 		local note = (c.notes and c.notes[r[1]]) or r[7] or ""
-		return r[1] .. "-CAMWOWEU5Realm2PvP", r[6] or "Member", r[5] or 3, r[2], "Class", "Stormwind", note, "", r[4], 0, r[3],
+		local officer = (c.officerNotes and c.officerNotes[r[1]]) or ""
+		return r[1] .. "-CAMWOWEU5Realm2PvP", r[6] or "Member", r[5] or 3, r[2], "Class", "Stormwind", note, officer, r[4], 0, r[3],
 			0, 0, false, false, 0, (not opts.noGuid) and ("Player-1-" .. r[1]) or nil
 	end
 	env.GetGuildRosterLastOnline = function(i)
@@ -756,6 +757,63 @@ ok(has(Cc.env.GameTooltip.tlines, "Offline, last online 2 days ago"), "and the t
 mp.offline.checked = false
 mp.offline.scripts.OnClick(mp.offline)
 ok(not Cc.R.db.memberOffline and #mp.list.items == 62, "unticking hides them again")
+
+-- Guild notes cross to the other guilds (T, with who is offline); officer notes never do.
+A.notes["Offline Olaf"] = "Kari sin alt / BS"
+A.notes["Bjorn Ironside"] = "Tank; |cffff0000red|r"
+A.officerNotes = { ["Offline Olaf"] = "secret officer stuff" }
+Cc.officerNotes = { ["Member Number05"] = "trial ends friday" }
+Cc.notes["Member Number07"] = "Discord: KÅRE"
+Cc.ns.Members.ReadOwn()
+Advance(200)
+A.ns.Members.SendOffline()
+Cc.ns.Members.SendOffline()
+Advance(30)
+local CM = Cc.ns.Members
+ok(CM.NoteOf("Offline Olaf") == "Kari sin alt / BS", "a guild note crosses to the other guild, '/' and all: " .. tostring(CM.NoteOf("Offline Olaf")))
+ok(CM.NoteOf("Bjorn Ironside") and not CM.NoteOf("Bjorn Ironside"):find("[|;]"), "without separators or escape codes: " .. tostring(CM.NoteOf("Bjorn Ironside")))
+ok(A.ns.Members.OfficerNoteOf("Offline Olaf") == "secret officer stuff" and CM.OfficerNoteOf("Offline Olaf") == nil and not has(A.sent, "secret officer"),
+	"an officer note is read in its own guild, and never sent")
+ok(A.ns.Members.NoteOf("Member Number07") == "Discord: KÅRE", "both ways")
+local tN = 0
+for _, t in ipairs(A.sent) do if t:find("^T;") then tN = tN + 1 ok(#t <= 250, "note messages stay under 250 bytes") end end
+ok(tN >= 1, "the notes go out with who is offline (" .. tN .. ")")
+
+-- Searching the Members page: names, Discord names, guild notes; offline players too.
+local function Search(text)
+	mp.search.text = text
+	mp.search.scripts.OnTextChanged(mp.search)
+	return mp.list.items
+end
+local function RowFor(name)
+	for _, r in ipairs(mp.list.box.rows) do if r.item and r.item.name == name then return r end end
+end
+local found = Search("kari")
+ok(#found == 1 and found[1].name == "Offline Olaf" and found[1].offline and mp.search.hint.shown == false,
+	"a search finds a guild note in another guild, offline players too (" .. #found .. ")")
+ok(RowFor("Offline Olaf") and RowFor("Offline Olaf").zone.text:find("Kari sin alt / BS", 1, true), "the note shows where the zone was")
+RowFor("Offline Olaf").scripts.OnEnter(RowFor("Offline Olaf"))
+ok(has(Cc.env.GameTooltip.tlines, "Note: Kari sin alt / BS"), "and in the tooltip")
+found = Search("ARIA")
+ok(#found == 1 and found[1].name == "Aria Ashfall" and not found[1].found, "by name, whatever the case")
+found = Search("bjorn_d")
+ok(#found == 1 and found[1].name == "Bjorn Ironside", "by Discord name")
+found = Search("kåre")
+ok(#found == 1 and found[1].name == "Member Number07" and found[1].found == "Discord: KÅRE", "Æ Ø Å match whatever the case")
+found = Search("trial")
+ok(#found == 1 and found[1].name == "Member Number05" and RowFor("Member Number05").zone.text:find("Officer note: trial ends friday", 1, true),
+	"officer notes, in our own guild")
+found = Search("secret officer")
+ok(#found == 0 and mp.list.empty.text:find("secret officer", 1, true), "not the other guild's officer notes; and it says nothing matched")
+found = Search("")
+ok(#found == 62 and mp.search.hint.shown == true, "an empty search shows the list as before")
+
+-- A note taken away is gone at the next round.
+A.notes["Offline Olaf"] = nil
+Advance(200)
+A.ns.Members.SendOffline()
+Advance(30)
+ok(CM.NoteOf("Offline Olaf") == nil and CM.NoteOf("Bjorn Ironside") ~= nil, "a note taken away is forgotten at the next round")
 
 -- Professions.
 tP.scripts.OnClick(tP)
