@@ -35,7 +35,9 @@ in this order:
 - `Chat.lua`: the other guilds' /g.
 - `Members.lua`: online and offline lists, and classes.
 - `Promote.lua`: the secure promote button. Fersking becomes Spiller when the guild note holds a
-  name; professions, classes and roles don't count.
+  name; professions, classes and roles don't count. Also the red cross after a name in Members:
+  shift-click removes that player from the guild (/gremove on its own secure button), shown to
+  ranks that may remove (CanGuildRemove), on members below their rank, and to the admin.
 - `Professions.lua`: professions and recipes.
 - `UI.lua`: everything in the J window: pages, side tabs and the suite tab.
 

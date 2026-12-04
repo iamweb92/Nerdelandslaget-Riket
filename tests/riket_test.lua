@@ -205,6 +205,8 @@ local function Client(name, guild, opts)
 		env.GuildControlGetRankName = function(i) return opts.ranks[i - 1] end
 	end
 	env.CanGuildPromote = function() return opts.canPromote == true end
+	env.CanGuildRemove = function() return opts.canRemove == true end
+	env.IsShiftKeyDown = function() return c.shift == true end
 	env.InCombatLockdown = function() return c.combat == true end
 	env.GetBuildInfo = function() return "1.60.1", "69913", "Nov 25 2026", 16001 end
 	env.UISpecialFrames = {}
@@ -1215,6 +1217,87 @@ sbtn2.scripts.PreClick(sbtn2, "LeftButton", false)
 ok(sbtn2.shown and sbtn2.attrs.macrotext == "" and has(SN2.prints, "Nerdelandslaget II has no ranks Kaptein, Spiller and Fersking, so there is nobody to promote. Nothing was done."),
 	"in a guild without those ranks too: it says so and does nothing")
 ok(not has(KP.prints, "in the guild window:"), "no errors: " .. tostring(KP.prints[find(KP.prints, "in the guild window:") or 0]))
+
+---------------------------------------------------------------------------
+-- Removing from the guild: a red cross after the name, shift-click removes
+---------------------------------------------------------------------------
+
+local function MemberRow(c, who)
+	for _, r in ipairs(c.ns.UI.pages[1].list.box.rows) do if r.item and r.item.name == who then return r end end
+end
+local function Crossed(c)
+	local out = {}
+	for _, r in ipairs(c.ns.UI.pages[1].list.box.rows) do
+		if r.item and r.kick and r.kick.shown then out[#out + 1] = r.item.name end
+	end
+	table.sort(out)
+	return table.concat(out, ",")
+end
+table.insert(KP.opts.roster, { "Store Sjef", 60, "WARRIOR", true, 0, "Sjef", "sjef" })
+KP.opts.canRemove = true
+KP.R.db.memberOffline = true
+KP.ns.Members.ReadOwn()
+KP.ns.UI.Open(1)
+KP.ns.UI.pages[1]:Refresh()
+local crossed = Crossed(KP)
+ok(crossed == "Annen Ny,Bare Proff,Borte Bort,Gammel Spiller,Ny Spiller,Proff Navn,Uten Note",
+	"a captain who may remove gets the cross on everyone in the guild below her, offline too, and not on herself, the boss or other guilds: " .. crossed)
+local nyRow = MemberRow(KP, "Ny Spiller")
+nyRow.kick.scripts.OnEnter(nyRow.kick)
+local kb = KP.env.NLRiketKickButton
+ok(kb and kb.shown and kb.template == "SecureActionButtonTemplate" and kb.parent == KP.env.UIParent and kb.strata == "DIALOG",
+	"the mouse on a cross puts a secure button of its own over it")
+ok(has(KP.env.GameTooltip.tlines, "Shift-click to remove Ny Spiller from Nerdeskolen. It can't be undone."), "its tooltip says how and who")
+KP.shift = false
+kb.scripts.PreClick(kb, "LeftButton", false)
+ok(kb.attrs.type == "macro" and kb.attrs.macrotext == "" and has(KP.prints, "shift-click the cross to remove Ny Spiller from Nerdeskolen. Nothing was done."),
+	"a plain click removes nobody and says to shift-click: " .. tostring(kb.attrs.macrotext))
+KP.shift = true
+kb.scripts.PreClick(kb, "LeftButton", false)
+ok(kb.attrs.macrotext == "/gremove Ny Spiller" and has(KP.prints, "removing Ny Spiller from Nerdeskolen."), "a shift-click runs /gremove: " .. tostring(kb.attrs.macrotext))
+nyRow.item = { name = "Kaia Kaptein", guild = "Nerdeskolen", rankIndex = 1 }   -- (the list scrolled under the mouse)
+nyRow.kick:Hide()
+kb.scripts.PreClick(kb, "LeftButton", false)
+ok(kb.attrs.macrotext == "", "the click reads the row as it is then: no cross there, nobody removed")
+KP.ns.UI.pages[1]:Refresh()
+KP.combat = true
+KP.Fire("PLAYER_REGEN_DISABLED")
+ok(not kb.shown, "in combat the button hides")
+kb.attrs.macrotext = "untouched"
+local gRow = MemberRow(KP, "Gammel Spiller")
+gRow.kick.scripts.OnEnter(gRow.kick)
+kb.scripts.PreClick(kb, "LeftButton", false)
+ok(not kb.shown and kb.attrs.macrotext == "untouched" and has(KP.env.GameTooltip.tlines, "Not in combat."), "and nothing on it changes; the cross says why")
+KP.combat = false
+KP.Fire("PLAYER_REGEN_ENABLED")
+KP.shift = false
+KP.opts.canRemove = false
+KP.ns.UI.pages[1]:Refresh()
+ok(Crossed(KP) == "", "a rank that may not remove sees no crosses: " .. Crossed(KP))
+KP.opts.canRemove = true
+KP.ns.UI.pages[1]:Refresh()
+gRow = MemberRow(KP, "Gammel Spiller")
+gRow.kick.scripts.OnEnter(gRow.kick)
+ok(kb.shown, "the button comes back over a cross after combat")
+KP.env.NLRiketTabProfessions.scripts.OnClick(KP.env.NLRiketTabProfessions)
+ok(not kb.shown, "and goes when the Members page does")
+KP.R.db.memberOffline = false
+
+-- The admin sees the crosses without the rank to remove; his click says why and removes nobody.
+SN.opts.canRemove = false
+SN.ns.UI.Open(1)
+SN.ns.UI.pages[1]:Refresh()
+ok(Crossed(SN) == "Ny Spiller", "the admin sees the cross though his rank may not remove: " .. Crossed(SN))
+local snRow = MemberRow(SN, "Ny Spiller")
+snRow.kick.scripts.OnEnter(snRow.kick)
+local skb = SN.env.NLRiketKickButton
+ok(skb and skb.shown and has(SN.env.GameTooltip.tlines, "Shown to you as Riket's admin. A click does nothing here."), "its tooltip says it does nothing for him")
+SN.shift = true
+skb.scripts.PreClick(skb, "LeftButton", false)
+ok(skb.attrs.macrotext == "" and has(SN.prints, "your rank in Nerdeskolen may not remove members. Nothing was done."),
+	"a shift-click says why and removes nobody: " .. tostring(SN.prints[#SN.prints]))
+SN.shift = false
+ok(not has(KP.prints, "in the guild window:") and not has(SN.prints, "in the guild window:"), "no errors with the crosses")
 
 -- A client without any of the templates still builds, with plain stand-ins.
 local F = Client("Frida Fjell", "Nerdelandslaget II", { noTemplates = true, class = "MAGE" })

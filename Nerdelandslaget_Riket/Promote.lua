@@ -214,6 +214,7 @@ end
 ---------------------------------------------------------------------------
 
 local button, page, panel
+local kick   -- the secure button for removing from the guild (below)
 
 local function Combat() return InCombatLockdown and InCombatLockdown() and true or false end
 
@@ -292,6 +293,7 @@ end
 function PR.Update()
 	if Combat() then return end
 	local want = page and page:IsVisible() and panel and panel:IsVisible()
+	if kick and not want then kick:Hide() end
 	local plan = want and PR.Plan()
 	if not (plan and (plan.allowed or PR.IsAdmin())) then
 		if button then button:Hide() end
@@ -324,5 +326,139 @@ function PR.Attach(membersPage, riketPanel)
 	end)
 end
 
-R.On("PLAYER_REGEN_DISABLED", function() if button then button:Hide() end end)
+---------------------------------------------------------------------------
+-- Removing from the guild: a red cross after the name of everyone in our guild whose rank is
+-- below ours, for those whose rank may remove members (CanGuildRemove). Riket's admin sees the
+-- crosses on everyone in his guild even without that; his click only says why it won't work.
+-- Offline members get the cross too. Only a shift-click removes; a plain click says so.
+-- Removing is protected like promoting, so it is a /gremove macro on one secure button of its
+-- own, laid over the cross the mouse is on (out of combat only). At the click it reads who is in
+-- that row then, so a list that has scrolled under it never removes the wrong one.
+---------------------------------------------------------------------------
+
+PR.KICK_ICON = "Interface\\RaidFrame\\ReadyCheck-NotReady"
+
+-- Whether we may remove anyone: { allowed, guild, mine (our rank index), reason }.
+function PR.KickRights()
+	local guild = R.MyGuild()
+	if not guild then return { reason = "You are in no nerd guild." } end
+	local _, _, mine = Try(GetGuildInfo, "player")
+	local rights = { guild = guild, mine = type(mine) == "number" and mine or nil }
+	if not rights.mine then rights.reason = ("Riket can't read your rank in %s."):format(guild)
+	elseif not (CanGuildRemove and Try(CanGuildRemove)) then rights.reason = ("Your rank in %s may not remove members."):format(guild)
+	else rights.allowed = true end
+	return rights
+end
+
+-- Whether a member of the list gets the cross: in our guild, not us, and below our rank (for
+-- the admin without the rights: anyone in his guild but himself).
+function PR.ShowsKick(m, rights)
+	rights = rights or PR.KickRights()
+	if type(m) ~= "table" or type(m.name) ~= "string" or not rights.guild or m.guild ~= rights.guild or m.name == R.Me() then return false end
+	if rights.allowed then return type(m.rankIndex) == "number" and m.rankIndex > rights.mine end
+	return PR.IsAdmin()
+end
+
+local function KickTip(self)
+	local owner = self.owner
+	local m = owner and owner.row and owner.row.item
+	if not m then return end
+	local rights = PR.KickRights()
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText("Remove from guild", 1, 1, 1)
+	GameTooltip:AddLine(("Shift-click to remove %s from %s. It can't be undone."):format(m.name, rights.guild or "the guild"), 1, 0.82, 0, true)
+	if not rights.allowed then
+		GameTooltip:AddLine(rights.reason or "", 1, 0.3, 0.3, true)
+		GameTooltip:AddLine("Shown to you as Riket's admin. A click does nothing here.", 0.6, 0.6, 0.6, true)
+	end
+	GameTooltip:Show()
+end
+
+local function CreateKick()
+	if kick or not CreateFrame then return kick end
+	local ok, b = pcall(CreateFrame, "Button", "NLRiketKickButton", UIParent, "SecureActionButtonTemplate")
+	if not ok or not b then R.Log("kick button:", b) return nil end
+	kick = b
+	b:SetSize(18, 18)
+	b:SetFrameStrata("DIALOG")
+	b:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+	b:SetAttribute("type", "macro")
+	b:SetAttribute("macrotext", "")
+	b:Hide()
+	b:SetScript("PreClick", function(self, _, down)
+		if Combat() then return end
+		local owner = self.owner
+		local m = owner and owner:IsVisible() and owner.row and owner.row.item
+		local rights = PR.KickRights()
+		local fine = m and PR.ShowsKick(m, rights)
+		local shift = IsShiftKeyDown and IsShiftKeyDown() and true or false
+		local cmd = (type(SLASH_GUILD_UNINVITE1) == "string" and SLASH_GUILD_UNINVITE1 ~= "") and SLASH_GUILD_UNINVITE1 or "/gremove"
+		self:SetAttribute("macrotext", (fine and rights.allowed and shift) and (cmd .. " " .. m.name) or "")
+		if not fine or not (down == false or down == nil) then return end
+		if not rights.allowed then
+			R.Print((rights.reason or "You can't remove anyone here."):gsub("^%u", string.lower) .. " Nothing was done.")
+		elseif not shift then
+			R.Print(("shift-click the cross to remove %s from %s. Nothing was done."):format(m.name, rights.guild))
+		else
+			R.Print(("removing %s from %s."):format(m.name, rights.guild))
+		end
+	end)
+	b:SetScript("OnEnter", KickTip)
+	b:SetScript("OnLeave", function(self)
+		GameTooltip:Hide()
+		if not Combat() then self:Hide() end
+	end)
+	return b
+end
+
+-- The mouse is on a row's cross: the secure button goes over it.
+function PR.KickHover(cross)
+	if Combat() then
+		GameTooltip:SetOwner(cross, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Remove from guild", 1, 1, 1)
+		GameTooltip:AddLine("Not in combat.", 1, 0.3, 0.3, true)
+		GameTooltip:Show()
+		return
+	end
+	if not CreateKick() then return end
+	local x, y = cross:GetCenter()
+	x, y = Plain(x), Plain(y)
+	if type(x) ~= "number" or type(y) ~= "number" then return end
+	local cs, us = Plain(cross:GetEffectiveScale()), Plain(UIParent:GetEffectiveScale())
+	if type(cs) ~= "number" or cs <= 0 then cs = 1 end
+	if type(us) ~= "number" or us <= 0 then us = 1 end
+	local s = cs / us
+	kick.owner = cross
+	kick:ClearAllPoints()
+	kick:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x * s, y * s)
+	kick:Show()
+	KickTip(kick)
+end
+
+-- A row was filled again (a refresh, a scroll): the button over its cross follows.
+function PR.KickRowChanged(cross)
+	if not (kick and kick.owner == cross and kick:IsShown()) or Combat() then return end
+	if cross:IsShown() then KickTip(kick) else GameTooltip:Hide() kick:Hide() end
+end
+
+-- The cross in a row of the Members list, x from the row's left edge.
+function PR.KickCross(row, x)
+	local b = CreateFrame("Button", nil, row)
+	b.row = row
+	b:SetSize(14, 14)
+	b:SetPoint("LEFT", x, 0)
+	local t = b:CreateTexture(nil, "ARTWORK")
+	t:SetAllPoints()
+	t:SetTexture(PR.KICK_ICON)
+	b:SetScript("OnEnter", PR.KickHover)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b:SetScript("OnClick", function() if Combat() then R.Print("you can't remove anyone in combat.") end end)
+	b:Hide()
+	return b
+end
+
+R.On("PLAYER_REGEN_DISABLED", function()
+	if button then button:Hide() end
+	if kick then kick:Hide() end
+end)
 R.On("PLAYER_REGEN_ENABLED", function() PR.Update() end)
