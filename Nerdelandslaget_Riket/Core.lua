@@ -24,9 +24,6 @@
 --                                         before, in base 36, joined by ','
 --   M;guild;copper                        how much gold my character carries (1.7), now and then;
 --                                         no copper: I no longer share it, forget mine
---   E;guild;ilvl;gs;quality               my character's gear (1.9): average item level, GearScore
---                                         (GearScoreLite's formula) and the item quality most of
---                                         it has; with every 5th hello and soon after a change
 --   T;guild;stamp;part;parts;entries      the public guild notes in that guild (1.8), sent by its
 --                                         relay with F; entries: name,note joined by '/', a '/'
 --                                         in a note sent as '\'. Officer notes never travel.
@@ -69,7 +66,6 @@ local DEFAULTS = {
 	notes = {},           -- [name] = { g = guild, n = public guild note }: every guild's notes, for the search
 	gold = {},            -- [name] = { g = guild, c = copper, t = when heard }: the war chest
 	shareGold = true,     -- we tell the others how much gold we carry (/riket gold off)
-	gear = {},            -- [name] = { g = guild, i = item level, s = GearScore, q = quality most worn, t = when heard }
 	crafters = {},        -- [name] = { guild, class, level, profs = { [skillLine] = { rank, max } }, links, t }
 	recipes = {},         -- [name] = { [skillLine] = { s = recipes as X sends them, n = how many, t } }
 	chatLog = {},         -- the last lines of every guild's /g, for the window
@@ -534,10 +530,7 @@ function R.Hello()
 		R.lastHello = "H;" .. g .. ";" .. R.VERSION .. ";" .. (R.Discord() or "")
 		R.Send(R.lastHello, "H")
 		R.hellos = (R.hellos or 0) + 1
-		if R.hellos % R.GOLD_EVERY == 1 then
-			R.SendGold()
-			R.GearNow()
-		end
+		if R.hellos % R.GOLD_EVERY == 1 then R.SendGold() end
 	end
 end
 
@@ -653,144 +646,6 @@ R.On("PLAYER_MONEY", function()
 		R.SendGold()
 	end)
 end)
-
----------------------------------------------------------------------------
--- Gear: every Riket works out its character's average item level and GearScore from what it
--- wears, and tells the others (E). The game shows nobody else's gear without an inspect.
----------------------------------------------------------------------------
-
-R.GEAR_KEEP = 60 * 86400       -- a character not heard from in 60 days is left out
-R.GEAR_SLOTS = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 }   -- not the shirt (4) or tabard (19)
-
--- GearScoreLite's numbers (its informationLite.lua and GearScore_GetItemScore).
-R.GS_SLOT = {
-	INVTYPE_HEAD = 1, INVTYPE_NECK = 0.5625, INVTYPE_SHOULDER = 0.75, INVTYPE_CHEST = 1, INVTYPE_ROBE = 1,
-	INVTYPE_WAIST = 0.75, INVTYPE_LEGS = 1, INVTYPE_FEET = 0.75, INVTYPE_WRIST = 0.5625, INVTYPE_HAND = 0.75,
-	INVTYPE_FINGER = 0.5625, INVTYPE_TRINKET = 0.5625, INVTYPE_CLOAK = 0.5625,
-	INVTYPE_2HWEAPON = 2, INVTYPE_WEAPON = 1, INVTYPE_WEAPONMAINHAND = 1, INVTYPE_WEAPONOFFHAND = 1,
-	INVTYPE_SHIELD = 1, INVTYPE_HOLDABLE = 1,
-	INVTYPE_RANGED = 0.3164, INVTYPE_RANGEDRIGHT = 0.3164, INVTYPE_THROWN = 0.3164, INVTYPE_RELIC = 0.3164,
-}
-R.GS_FORMULA = {
-	A = { [4] = { 91.45, 0.65 }, [3] = { 81.375, 0.8125 }, [2] = { 73, 1 } },                      -- item level above 120
-	B = { [4] = { 26, 1.2 }, [3] = { 0.75, 1.8 }, [2] = { 8, 2 }, [1] = { 0, 2.25 } },              -- 120 and below
-}
-R.GS_SCALE = 1.8618
-
--- One item's GearScore, as GearScoreLite counts it; nil for what it doesn't count.
--- (Heirlooms count as rares at their own item level: GearScoreLite's 187.05 is Wrath's.)
-function R.ItemScore(quality, ilvl, equipLoc)
-	local slot = R.GS_SLOT[equipLoc]
-	if not slot or type(quality) ~= "number" or type(ilvl) ~= "number" then return nil end
-	local scale = 1
-	if quality == 5 then quality, scale = 4, 1.3
-	elseif quality == 0 or quality == 1 then quality, scale = 2, 0.005
-	elseif quality == 7 then quality = 3 end
-	local f = (ilvl > 120 and R.GS_FORMULA.A or R.GS_FORMULA.B)[quality]
-	if not f then return nil end
-	return math.max(0, math.floor((ilvl - f[1]) / f[2] * slot * R.GS_SCALE * scale))
-end
-
--- What our character wears: average item level (17 slots; a two-hander counts twice, an empty
--- slot as 0), GearScore, and the quality most of it has. nil while an item isn't loaded yet.
-function R.MyGear()
-	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-	if type(GetInventoryItemLink) ~= "function" or type(getInfo) ~= "function" then return nil end
-	local hunter = select(2, UnitClass("player")) == "HUNTER"
-	local levels, gs, worn, count = 0, 0, 0, {}
-	for _, slot in ipairs(R.GEAR_SLOTS) do
-		local link = Plain(GetInventoryItemLink("player", slot))
-		if link then
-			local ok, _, _, quality, ilvl, _, _, _, _, equipLoc = pcall(getInfo, link)
-			quality, ilvl, equipLoc = Plain(quality), Plain(ilvl), Plain(equipLoc)
-			if not ok or type(ilvl) ~= "number" or type(quality) ~= "number" then return nil end
-			levels, worn = levels + ilvl, worn + 1
-			count[quality] = (count[quality] or 0) + 1
-			if equipLoc == "INVTYPE_2HWEAPON" and slot == 16 then levels = levels + ilvl end   -- it fills the off hand too
-			local s = R.ItemScore(quality, ilvl, equipLoc) or 0
-			if hunter and slot == 16 then s = s * 0.3164 end
-			if hunter and slot == 18 then s = s * 5.3224 end
-			gs = gs + s
-		end
-	end
-	if worn == 0 then return 0, 0, 1 end
-	local most, best = nil, 0
-	for q, n in pairs(count) do
-		if n > best or (n == best and q > most) then most, best = q, n end
-	end
-	return math.floor(levels / #R.GEAR_SLOTS), math.floor(gs), most
-end
-
-local function KeepGear()
-	local me, g = R.Me(), R.MyGuild()
-	if not me or not g or not R.db then return nil end
-	local i, s, q = R.MyGear()
-	if not i then return nil end
-	R.db.gear[me] = { g = g, i = i, s = s, q = q, t = time() }
-	return g, i, s, q
-end
-
-local lastGear
-function R.SendGear()
-	if not R.ready or not R.MyGuild() then return end
-	local g, i, s, q = KeepGear()
-	if not g then return false end
-	local text = "E;" .. g .. ";" .. i .. ";" .. s .. ";" .. q
-	if text ~= lastGear or (R.hellos or 0) % R.GOLD_EVERY == 1 then R.Send(text, "E") end
-	lastGear = text
-	R.Changed("gear")
-	return true
-end
-
-local function CleanNumber(v, max)
-	v = tonumber(v)
-	if not v or v ~= v or v < 0 or v > max then return nil end
-	return math.floor(v)
-end
-
--- E;guild;ilvl;gs;quality
-R.Handle("E", function(rest, who)
-	local f = R.Split(rest, 4)
-	if not f then return end
-	local g, i, s, q = R.CleanGuild(f[1]), CleanNumber(f[2], 1000), CleanNumber(f[3], 99999), CleanNumber(f[4], 7)
-	if not g or not i or not s or not q then return end
-	R.db.gear[who] = { g = g, i = i, s = s, q = q, t = time() }
-	R.Changed("gear", who)
-end)
-
--- A character's gear as last heard, or nil: { i = item level, s = GearScore, q = quality }.
-function R.GearOf(name)
-	if not name or not R.db then return nil end
-	if name == R.Me() and R.ready then KeepGear() end
-	local e = R.db.gear[name]
-	if type(e) ~= "table" or type(e.i) ~= "number" or type(e.s) ~= "number" then return nil end
-	if time() - (e.t or 0) > R.GEAR_KEEP then
-		R.db.gear[name] = nil
-		return nil
-	end
-	return e
-end
-
--- Soon after the gear changes, once it has settled (a whole set swapped at once is one message).
-local gearSoon, gearTries = false, 0
-local function GearSoon(wait)
-	if gearSoon or not R.ready then return end
-	gearSoon = true
-	C_Timer.After(wait or 10, function()
-		gearSoon = false
-		if R.SendGear() == false and gearTries < 6 then   -- an item not loaded yet: try again, a while
-			gearTries = gearTries + 1
-			GearSoon(10)
-		else
-			gearTries = 0
-		end
-	end)
-end
-R.On("PLAYER_EQUIPMENT_CHANGED", function() gearTries = 0 GearSoon() end)
--- With the hellos that carry the gold: at the start, then now and then.
-function R.GearNow()
-	if R.SendGear() == false then GearSoon(10) end
-end
 
 ---------------------------------------------------------------------------
 -- Start
