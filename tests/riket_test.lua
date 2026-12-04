@@ -88,7 +88,20 @@ local clients, byName = {}, {}
 -- recipe names, as the game's spell data has them
 local RECIPE_NAMES = {}
 for k = 0, 49 do RECIPE_NAMES[2660 + k * 7] = ((k % 2 == 0) and "Copper " or "Bronze ") .. ("Thing %02d"):format(k) end
-local GUILD_CLUB, GUILD_STREAM, OFFICER_STREAM, OTHER_CLUB = "club-guild", "stream-guild", "stream-officer", "club-friends"
+-- items: [id] = { name, quality, item level, equip location }
+local ITEMS = {
+	[100] = { "Epic Helm", 4, 66, "INVTYPE_HEAD" },
+	[101] = { "Blue Ring", 3, 60, "INVTYPE_FINGER" },
+	[102] = { "Epic Greatsword", 4, 70, "INVTYPE_2HWEAPON" },
+	[103] = { "Blue Bow", 3, 60, "INVTYPE_RANGED" },
+	[104] = { "Grey Shirt", 0, 1, "INVTYPE_BODY" },
+	[105] = { "White Belt", 1, 20, "INVTYPE_WAIST" },
+	[106] = { "Legendary Sword", 5, 80, "INVTYPE_WEAPONMAINHAND" },
+	[107] = { "Green Boots", 2, 40, "INVTYPE_FEET" },
+	[108] = { "Epic Chest", 4, 130, "INVTYPE_CHEST" },
+	[109] = { "Blue Gloves", 3, 60, "INVTYPE_HAND" },
+}
+local GUILD_CLUB, GUILD_STREAM, OFFICER_STREAM, OTHER_CLUB ="club-guild", "stream-guild", "stream-officer", "club-friends"
 
 local function Client(name, guild, opts)
 	opts = opts or {}
@@ -198,6 +211,18 @@ local function Client(name, guild, opts)
 	env.UnitName = function() if opts.fullUnitName then return name end return (name:match("^(%S+)")) end
 	env.UnitClass = function() return "Warrior", opts.class or "WARRIOR" end
 	env.UnitLevel = function() return opts.level or 60 end
+	-- What the character wears: c.gear = { [slot] = itemID } over ITEMS; c.uncached = { [itemID] = true }
+	-- answers like an item the game hasn't loaded yet.
+	env.GetInventoryItemLink = function(unit, slot)
+		local id = (c.gear or opts.gear or {})[slot]
+		return id and ("|cffa335ee|Hitem:" .. id .. "::::|h[Item]|h|r") or nil
+	end
+	env.C_Item = { GetItemInfo = function(link)
+		local id = tonumber(tostring(link):match("item:(%d+)"))
+		local it = id and ITEMS[id]
+		if not it or (c.uncached and c.uncached[id]) then return nil end
+		return it[1], link, it[2], it[3], 1, "Armor", "Plate", 1, it[4]
+	end }
 	env.IsInGuild = function() return c.guild ~= nil end
 	env.GetGuildInfo = function() return c.guild, "Member", c.rankIndex or opts.rankIndex or 3 end
 	if opts.ranks then
@@ -712,7 +737,9 @@ ok(#mp.list.box.dp.items == 62, "every online member is listed: 60 + 2 (got " ..
 local row1 = mp.list.box.rows[1]
 ok(row1.name.text:find("Member Number01", 1, true), "own guild first, sorted by name: " .. tostring(row1.name.text))
 ok(row1.rank.text == "Officer" and mp.list.box.rows[62].rank.text == "Member", "the Rank column, own guild and the other")
-ok(#mp.headers == 6 and mp.headers[4].label.text == "Rank" and mp.headers[5].label.text == "Discord", "six columns, Rank and Discord among them")
+ok(#mp.headers == 8 and mp.headers[4].label.text == "Rank" and mp.headers[5].label.text == "Discord"
+	and mp.headers[6].label.text == "iLvl" and mp.headers[7].label.text == "GS" and mp.headers[8].label.text == "Zone",
+	"eight columns: iLvl and GS between Discord and Zone")
 local aria
 for _, r in ipairs(mp.list.box.rows) do if r.item and r.item.name == "Aria Ashfall" then aria = r end end
 ok(aria and aria.discord.text == "aria_dc", "the Discord column")
@@ -1330,6 +1357,83 @@ GB.money = 25000000
 GB.Fire("PLAYER_MONEY")
 Advance(35)
 ok(mp.gold.text.text:find(GA.R.FormatGold((GA.R.GoldTotal())), 1, true) and Gold(GA, "Rik Rita") == 25000000, "and follows new gold while open")
+
+-- Gear (1.9): every Riket works out its average item level and GearScore and tells the others (E).
+local IS = GA.R.ItemScore
+ok(IS(4, 66, "INVTYPE_HEAD") == 62 and IS(3, 60, "INVTYPE_FINGER") == 34 and IS(4, 70, "INVTYPE_2HWEAPON") == 136
+	and IS(3, 60, "INVTYPE_RANGED") == 19 and IS(2, 40, "INVTYPE_FEET") == 22, "an item's GearScore, as GearScoreLite counts it")
+ok(IS(4, 130, "INVTYPE_CHEST") == 110 and IS(5, 80, "INVTYPE_WEAPONMAINHAND") == 108 and IS(1, 20, "INVTYPE_WAIST") == 0
+	and IS(0, 1, "INVTYPE_BODY") == nil and IS(6, 60, "INVTYPE_HEAD") == nil,
+	"above item level 120 its other table, legendary x1.3, white almost nothing, shirts and artifacts not at all")
+local KIT = { [1] = 100, [4] = 104, [10] = 109, [11] = 101, [12] = 101, [16] = 102, [18] = 103 }
+local function Kit() local t = {} for k, v in pairs(KIT) do t[k] = v end return t end
+local WA = Client("Geir Gear", "Nerdelandslaget", { gear = Kit() })
+local WB = Client("Berit Bue", "Nørdeklubben", { class = "HUNTER" })
+WB.gear = Kit()
+Advance(30)
+local i, s, q = WA.R.MyGear()
+ok(i == 26 and s == 330 and q == 3, ("our own: item level over 17 slots, the two-hander twice, the shirt left out; GS summed; mostly blue (%s %s %s)"):format(tostring(i), tostring(s), tostring(q)))
+local function GearOf(c, who) local e = c.R.db.gear[who] return e and (e.i .. "/" .. e.s .. "/" .. e.q) end
+ok(GearOf(WA, "Berit Bue") == "26/319/3",
+	"heard across guilds, a hunter's weapons weighed as GearScoreLite does: " .. tostring(GearOf(WA, "Berit Bue")))
+ok(GearOf(WB, "Geir Gear") == "26/330/3" and (WB.R.db.gear["Geir Gear"] or {}).g == "Nerdelandslaget", "both ways, with the guild")
+
+-- A change of gear: told once, after it has settled.
+local function ECount(c) local k = 0 for _, t in ipairs(c.sent) do if t:sub(1, 2) == "E;" then k = k + 1 end end return k end
+local eBefore = ECount(WB)
+WB.gear[16] = 106
+WB.Fire("PLAYER_EQUIPMENT_CHANGED") WB.Fire("PLAYER_EQUIPMENT_CHANGED") WB.Fire("PLAYER_EQUIPMENT_CHANGED")
+Advance(15)
+ok(GearOf(WA, "Berit Bue") == "22/310/3" and ECount(WB) == eBefore + 1, "a new weapon is told once: " .. tostring(GearOf(WA, "Berit Bue")) .. ", " .. (ECount(WB) - eBefore))
+
+-- An item the game hasn't loaded yet: nothing half-counted is sent; it's tried again.
+WB.uncached = { [108] = true }
+WB.gear[1] = 108
+WB.Fire("PLAYER_EQUIPMENT_CHANGED")
+Advance(12)
+ok(GearOf(WA, "Berit Bue") == "22/310/3", "nothing sent while an item isn't loaded")
+WB.uncached = nil
+Advance(12)
+ok(GearOf(WA, "Berit Bue") == "26/358/3", "and sent once it is: " .. tostring(GearOf(WA, "Berit Bue")))
+
+-- Nonsense is dropped; a guild outside the network too.
+local function FakeE(text) WA.Fire("CHAT_MSG_ADDON", "NLRIKET1", text, "CHANNEL", "Fake Faker-Realm") end
+FakeE("E;Nerdelandslaget;abc;1;1") FakeE("E;Nerdelandslaget;5000;1;1") FakeE("E;Some Other Guild;60;700;4")
+FakeE("E;Nerdelandslaget;60;700;9") FakeE("E;Nerdelandslaget;60;700")
+ok(WA.R.db.gear["Fake Faker"] == nil, "no gear from nonsense or outside the network")
+FakeE("E;Nerdelandslaget;61;905;4")
+ok(GearOf(WA, "Fake Faker") == "61/905/4", "a good one is kept")
+WA.R.db.gear["Fake Faker"].t = WA.env.time() - 61 * 86400
+ok(WA.R.GearOf("Fake Faker") == nil and WA.R.db.gear["Fake Faker"] == nil, "and forgotten after 60 days")
+
+-- The colours: the iLvl in the quality most worn, the GS in GearScore's steps.
+local UIw = WA.ns.UI
+ok(UIw.GearText({ i = 61, s = 905, q = 4 }, "ilvl") == "|cffa335ee61|r" and UIw.GearText({ i = 61, s = 905, q = 4 }, "gs") == "|cffa335ee905|r",
+	"purple: " .. UIw.GearText({ i = 61, s = 905, q = 4 }, "gs"))
+ok(UIw.GearText({ i = 40, s = 399, q = 2 }, "gs"):find("9d9d9d", 1, true) and UIw.GearText({ i = 40, s = 400, q = 2 }, "gs"):find("1eff00", 1, true)
+	and UIw.GearText({ i = 40, s = 650, q = 2 }, "gs"):find("0070dd", 1, true) and UIw.GearText({ i = 40, s = 1050, q = 2 }, "gs"):find("ff8000", 1, true),
+	"GS steps: grey, green from 400, blue from 650, orange from 1050")
+ok(UIw.GearText(nil, "gs"):find("-", 1, true), "a dash for someone without Riket")
+
+-- In the Members page: the two columns, a tooltip on each header, sorting, and the row's tooltip.
+Advance(200)
+WA.ns.UI.Open(1)
+local wp = WA.ns.UI.pages[1]
+wp:Refresh()
+local function WRow(name) for _, r in ipairs(wp.list.box.rows) do if r.item and r.item.name == name then return r end end end
+local me, berit = WRow("Geir Gear"), WRow("Berit Bue")
+ok(me and me.ilvl.text == "|cff0070dd26|r" and me.gs.text:find("330", 1, true), "our own row: " .. tostring(me and me.ilvl.text) .. " " .. tostring(me and me.gs.text))
+ok(berit and berit.gs.text:find("358", 1, true), "the other guild's row: " .. tostring(berit and berit.gs.text))
+wp.headers[6].scripts.OnEnter(wp.headers[6])
+ok(WA.env.GameTooltip.tlines[1] == "iLvl: average item level" and has(WA.env.GameTooltip.tlines, "divided by 17 slots"), "the iLvl header explains itself")
+wp.headers[7].scripts.OnEnter(wp.headers[7])
+ok(WA.env.GameTooltip.tlines[1] == "GS: GearScore" and has(WA.env.GameTooltip.tlines, "x slot weight x 1.86"), "and the GS header")
+wp.headers[7].scripts.OnClick(wp.headers[7])
+ok(WA.R.db.memberSort.key == "gs" and WA.R.db.memberSort.desc == true and wp.list.items[1].name == "Berit Bue", "GS: the first click sorts highest first")
+berit = WRow("Berit Bue")
+berit.scripts.OnEnter(berit)
+ok(has(WA.env.GameTooltip.tlines, "Gear: item level 26, GearScore 358"), "the row's tooltip has the gear")
+WA.R.db.memberSort.key, WA.R.db.memberSort.desc = "guild", false
 
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })

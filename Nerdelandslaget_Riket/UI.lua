@@ -195,6 +195,10 @@ local function Headers(parent, cols, onSort)
 				onSort(c[4])
 			end)
 		end
+		if c[5] then
+			h:SetScript("OnEnter", function(self) Tip(self, c[5][1], c[5][2], sortable and { "Click to sort" } or nil, "ANCHOR_TOP") end)
+			h:SetScript("OnLeave", HideTip)
+		end
 		headers[#headers + 1] = h
 	end
 	return headers
@@ -210,12 +214,13 @@ local function MarkSort(headers, key, desc)
 	end
 end
 
--- Lays columns out over a width: spec = { { label, share, sortKey }, ... }.
+-- Lays columns out over a width: spec = { { label, share, sortKey, tip }, ... }, where tip is
+-- { title, lines } for the header's tooltip.
 local function Columns(spec, width)
 	local cols, x = {}, 0
 	for i, c in ipairs(spec) do
 		local w = (i == #spec) and (width - x) or math.floor(width * c[2] + 0.5)
-		cols[i] = { c[1], x, w, c[3] }
+		cols[i] = { c[1], x, w, c[3], c[4] }
 		x = x + w
 	end
 	return cols
@@ -461,13 +466,43 @@ UI.Select = Select
 -- Page 1: Members
 ---------------------------------------------------------------------------
 
-local MEMBER_SPEC = { { "Name", 0.20, "name" }, { "Level", 0.07, "level" }, { "Guild", 0.18, "guild" },
-	{ "Rank", 0.15, "rank" }, { "Discord", 0.18, "discord" }, { "Zone", 0.22, "zone" } }
-local FIRST_DESC = { level = true }   -- a column's first click: highest level first, the rest A to Z
+local ILVL_TIP = { "iLvl: average item level", {
+	"The item level of everything the character wears, divided by 17 slots (all but the shirt and tabard).",
+	"A two-handed weapon counts twice. An empty slot counts as 0.",
+	"Its colour is the quality most of the gear has.",
+	"Only for players with Riket. Each one's Riket works it out and tells the others." } }
+local GS_TIP = { "GS: GearScore", {
+	"GearScoreLite's formula. Every item gives points:",
+	"(item level - A) / B x slot weight x 1.86",
+	"A and B come from its quality: epic gives the most, grey and white almost nothing.",
+	"Head, chest, legs and one-handers weigh 1, shoulders, waist, feet and hands 0.75, neck, wrists, rings, trinkets and cloak 0.56, two-handers 2, ranged 0.32.",
+	"Its colour: green from 400, blue from 650, purple from 850, orange from 1050.",
+	"Only for players with Riket." } }
+local MEMBER_SPEC = { { "Name", 0.18, "name" }, { "Level", 0.06, "level" }, { "Guild", 0.16, "guild" },
+	{ "Rank", 0.12, "rank" }, { "Discord", 0.15, "discord" }, { "iLvl", 0.06, "ilvl", ILVL_TIP },
+	{ "GS", 0.06, "gs", GS_TIP }, { "Zone", 0.21, "zone" } }
+local FIRST_DESC = { level = true, ilvl = true, gs = true }   -- a column's first click: highest first, the rest A to Z
+
+-- The game's item quality colours, and GearScore's steps through them at level 60.
+UI.QUALITY_COLOR = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000", [6] = "e6cc80", [7] = "00ccff" }
+UI.GS_STEPS = { { 1050, 5 }, { 850, 4 }, { 650, 3 }, { 400, 2 } }
+function UI.GearText(e, which)
+	if not e then return GREY .. "-|r" end
+	local q = e.q
+	if which == "gs" then
+		q = 0
+		for _, step in ipairs(UI.GS_STEPS) do
+			if e.s >= step[1] then q = step[2] break end
+		end
+	end
+	return "|cff" .. (UI.QUALITY_COLOR[q] or "ffffff") .. (which == "gs" and e.s or e.i) .. "|r"
+end
 
 -- What a member is sorted by in a column; nil (unknown) always sorts last.
 local function MemberValue(m, key, mine)
 	if key == "level" then return (m.level and m.level > 0) and m.level or nil
+	elseif key == "ilvl" then return m.gear and m.gear.i or nil
+	elseif key == "gs" then return m.gear and m.gear.s or nil
 	elseif key == "rank" then return m.rankIndex
 	elseif key == "guild" then return m.guild == mine and "" or m.guild:lower()
 	elseif key == "zone" then return (m.zone and m.zone ~= "") and m.zone:lower() or nil
@@ -650,7 +685,9 @@ local function BuildMembers(page, width)
 		row.rank = Cell(row, cols[4])
 		row.discord = Cell(row, cols[5])
 		row.discord:SetTextColor(0.6, 0.65, 1)
-		row.zone = Cell(row, cols[6])
+		row.ilvl = Cell(row, cols[6])
+		row.gs = Cell(row, cols[7])
+		row.zone = Cell(row, cols[8])
 		row.zone:SetTextColor(0.82, 0.82, 0.82)
 		row:SetScript("OnClick", function(self, button)
 			if not self.item then return end
@@ -663,6 +700,7 @@ local function BuildMembers(page, width)
 			local lines = { m.guild }
 			if m.rank then lines[#lines + 1] = "Rank: " .. m.rank end
 			if m.discord then lines[#lines + 1] = "Discord: " .. m.discord end
+			if m.gear then lines[#lines + 1] = ("Gear: item level %d, GearScore %d"):format(m.gear.i, m.gear.s) end
 			local note, officer = M.NoteOf(m.name), M.OfficerNoteOf(m.name)
 			if note then lines[#lines + 1] = "Note: " .. note end
 			if officer then lines[#lines + 1] = "Officer note: " .. officer end
@@ -682,6 +720,8 @@ local function BuildMembers(page, width)
 		row.guild:SetText(GuildTag(m.guild))
 		row.rank:SetText(m.rank or "")
 		row.discord:SetText(m.discord or "")
+		row.ilvl:SetText(UI.GearText(m.gear, "ilvl"))
+		row.gs:SetText(UI.GearText(m.gear, "gs"))
 		if m.found then   -- found by a note: the note, where the zone was
 			row.zone:SetText(GREY .. m.found .. "|r")
 		else
@@ -738,13 +778,14 @@ local function BuildMembers(page, width)
 			if e then
 				for _, m in ipairs(e.list) do
 					Add({ name = m.name, level = m.level, class = m.class, zone = m.zone, guild = g,
-						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name) })
+						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name),
+						gear = R.GearOf(m.name) })
 				end
 			end
 		end
 		for _, m in ipairs(M.Offline()) do
 			if R.db.memberOffline or q ~= "" then   -- (a search looks among who is offline too)
-				m.offline, m.discord = true, R.DiscordOf(m.name)
+				m.offline, m.discord, m.gear = true, R.DiscordOf(m.name), R.GearOf(m.name)
 				Add(m)
 			else
 				hidden = hidden + 1
@@ -1797,7 +1838,7 @@ R.OnChange(function(what, e)
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
 	if not frame or not frame:IsShown() then return end
-	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" then
+	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" or what == "gear" then
 		UI.Refresh()
 	end
 end)
