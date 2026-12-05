@@ -1115,6 +1115,8 @@ ok(Hh.R.db.gold["Hans"] == nil and Hh.R.db.gold["Hans Hval"] and Hh.R.db.gold["H
 local hhMine = 0
 for name in pairs(Hh.R.db.gold) do if name:find("^Hans") and name ~= "Hans Hogg" then hhMine = hhMine + 1 end end
 ok(hhMine == 1, "so the war chest counts ours once, not twice (got " .. hhMine .. ", sum " .. hhSum .. " from " .. hhN .. ")")
+Hh.money = nil   -- (back to none, so the others' war chest below isn't changed by Hans)
+Hh.R.GoldTotal()
 
 ---------------------------------------------------------------------------
 -- Guild chat text the game only hands addons as a protected code
