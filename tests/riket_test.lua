@@ -1461,7 +1461,7 @@ GB.Fire("PLAYER_MONEY")
 Advance(35)
 ok(mp.gold.text.text:find(GA.R.FormatGold((GA.R.GoldTotal())), 1, true) and Gold(GA, "Rik Rita") == 25000000, "and follows new gold while open")
 
-do   -- (its own block: the main chunk may hold only 200 locals)
+;(function()   -- (a function of its own: the main chunk may hold only 200 locals)
 -- Gear (1.9): every Riket works out its average item level and GearScore and tells the others (E).
 local IS = GA.R.ItemScore
 ok(IS(4, 66, "INVTYPE_HEAD") == 62 and IS(3, 60, "INVTYPE_FINGER") == 34 and IS(4, 70, "INVTYPE_2HWEAPON") == 136
@@ -1589,11 +1589,11 @@ WA.R.db.features.jOpensRiket = false
 ok(not has(WA.prints, "in the guild window:"), "no errors with the special features")
 WA.R.db.memberSort.key, WA.R.db.memberSort.desc = "guild", false
 
-end
+end)()
 ---------------------------------------------------------------------------
 -- Discord verification (Verify.lua): a special feature for each guild's leaders, off at first
 ---------------------------------------------------------------------------
-do
+;(function()   -- (a function of its own: the main chunk may hold only 200 locals)
 
 -- A test key (made with openssl; only its public modulus is here) and codes it signed.
 local TEST_KEY = "E8C5B1F8F60241D3179237119860B00E49779388C1BEE155F2212FC2726A2E8EBC1C012DB75714F20048ED5180A8D839A6940A136F86688D309388A20DDEB683F9F747D88C562A121C2BE1827C456752142D3F4F77C8173F18300D7D7D9FA37D6D5AF05A2F6FA47D37642AFA31D910935B0778222D0CBAD0646761438B5713389E2EAEDB6FFC6619B50FBB5F6C2208484242D67790E1EB95693E367C037892A047F0550C5922A32888BDD49F934FE48F76E81BAB7B6D2BA535554D75EE1348E03AFF80576D15B7D65DF40B8E7F6C7254885517A13817AA850DA10F151CFD8655462C39887EF26999A4997C12DFCBBDE4F188B02BECE3A709F0DB393D47DC2085"
@@ -1767,7 +1767,7 @@ ok(not VV.ns.Verify.IsOn("Nerdeverket") and not VV.ns.UI.pages[3].vbox.shown, "o
 ok(not has(VL.prints, "in the guild window:") and not has(VV.prints, "in the guild window:") and not has(SN.prints, "in the guild window:"),
 	"no errors with Discord verification")
 
-end   -- (its own block: the main chunk may hold only 200 locals)
+end)()
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })
 Advance(30)
