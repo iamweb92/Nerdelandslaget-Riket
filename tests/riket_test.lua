@@ -4,7 +4,7 @@
 -- name and Riket in the guild window: its tabs, its pages and the merged guild chat.
 -- Usage: luajit riket_test.lua <addon folder>
 local DIR = assert(arg[1], "addon folder")
-local FILES = { "Core.lua", "Chat.lua", "Members.lua", "Promote.lua", "Professions.lua", "UI.lua" }
+local FILES = { "Core.lua", "Chat.lua", "Members.lua", "Promote.lua", "Professions.lua", "Verify.lua", "UI.lua" }
 
 local now = 1795000000
 local timers = {}
@@ -88,6 +88,19 @@ local clients, byName = {}, {}
 -- recipe names, as the game's spell data has them
 local RECIPE_NAMES = {}
 for k = 0, 49 do RECIPE_NAMES[2660 + k * 7] = ((k % 2 == 0) and "Copper " or "Bronze ") .. ("Thing %02d"):format(k) end
+-- items: [id] = { name, quality, item level, equip location }
+local ITEMS = {
+	[100] = { "Epic Helm", 4, 66, "INVTYPE_HEAD" },
+	[101] = { "Blue Ring", 3, 60, "INVTYPE_FINGER" },
+	[102] = { "Epic Greatsword", 4, 70, "INVTYPE_2HWEAPON" },
+	[103] = { "Blue Bow", 3, 60, "INVTYPE_RANGED" },
+	[104] = { "Grey Shirt", 0, 1, "INVTYPE_BODY" },
+	[105] = { "White Belt", 1, 20, "INVTYPE_WAIST" },
+	[106] = { "Legendary Sword", 5, 80, "INVTYPE_WEAPONMAINHAND" },
+	[107] = { "Green Boots", 2, 40, "INVTYPE_FEET" },
+	[108] = { "Epic Chest", 4, 130, "INVTYPE_CHEST" },
+	[109] = { "Blue Gloves", 3, 60, "INVTYPE_HAND" },
+}
 local GUILD_CLUB, GUILD_STREAM, OFFICER_STREAM, OTHER_CLUB = "club-guild", "stream-guild", "stream-officer", "club-friends"
 
 local function Client(name, guild, opts)
@@ -198,6 +211,18 @@ local function Client(name, guild, opts)
 	env.UnitName = function() if opts.fullUnitName then return name end return (name:match("^(%S+)")) end
 	env.UnitClass = function() return "Warrior", opts.class or "WARRIOR" end
 	env.UnitLevel = function() return opts.level or 60 end
+	-- What the character wears: c.gear = { [slot] = itemID } over ITEMS; c.uncached = { [itemID] = true }
+	-- answers like an item the game hasn't loaded yet.
+	env.GetInventoryItemLink = function(unit, slot)
+		local id = (c.gear or opts.gear or {})[slot]
+		return id and ("|cffa335ee|Hitem:" .. id .. "::::|h[Item]|h|r") or nil
+	end
+	env.C_Item = { GetItemInfo = function(link)
+		local id = tonumber(tostring(link):match("item:(%d+)"))
+		local it = id and ITEMS[id]
+		if not it or (c.uncached and c.uncached[id]) then return nil end
+		return it[1], link, it[2], it[3], 1, "Armor", "Plate", 1, it[4]
+	end }
 	env.IsInGuild = function() return c.guild ~= nil end
 	env.GetGuildInfo = function() return c.guild, "Member", c.rankIndex or opts.rankIndex or 3 end
 	if opts.ranks then
@@ -714,7 +739,8 @@ ok(#mp.list.box.dp.items == 62, "every online member is listed: 60 + 2 (got " ..
 local row1 = mp.list.box.rows[1]
 ok(row1.name.text:find("Member Number01", 1, true), "own guild first, sorted by name: " .. tostring(row1.name.text))
 ok(row1.rank.text == "Officer" and mp.list.box.rows[62].rank.text == "Member", "the Rank column, own guild and the other")
-ok(#mp.headers == 6 and mp.headers[4].label.text == "Rank" and mp.headers[5].label.text == "Discord", "six columns, Rank and Discord among them")
+ok(#mp.headers == 6 and mp.headers[4].label.text == "Rank" and mp.headers[5].label.text == "Discord" and mp.headers[6].label.text == "Zone",
+	"six columns, Rank and Discord among them; no gear columns until that special feature is ticked")
 local aria
 for _, r in ipairs(mp.list.box.rows) do if r.item and r.item.name == "Aria Ashfall" then aria = r end end
 ok(aria and aria.discord.text == "aria_dc", "the Discord column")
@@ -1079,6 +1105,16 @@ local Hh = Client("Hans Hval", "Nerdelandslaget", { noGuid = true, roster = { { 
 Advance(15)
 ok(Hh.R.Me() == "Hans Hval", "two roster names start with ours: our own hello coming back tells which (got " .. tostring(Hh.R.Me()) .. ")")
 ok(Hh.R.db.discords["Hans"] == nil and Hh.R.db.discords["Hans Hval"] == "hans_dc", "and nothing stays under the short name")
+Hh.R.db.gold["Hans"] = { g = "Nerdelandslaget", c = 5000000, t = Hh.env.time() }   -- (kept before the whole name was known)
+Hh.R.fullName = nil
+Hh.R.LearnName("Hans Hval")
+Hh.money = 5000000
+local hhSum, hhN = Hh.R.GoldTotal()
+ok(Hh.R.db.gold["Hans"] == nil and Hh.R.db.gold["Hans Hval"] and Hh.R.db.gold["Hans Hval"].c == 5000000,
+	"our gold too: kept once, under our whole name")
+local hhMine = 0
+for name in pairs(Hh.R.db.gold) do if name:find("^Hans") and name ~= "Hans Hogg" then hhMine = hhMine + 1 end end
+ok(hhMine == 1, "so the war chest counts ours once, not twice (got " .. hhMine .. ", sum " .. hhSum .. " from " .. hhN .. ")")
 
 ---------------------------------------------------------------------------
 -- Guild chat text the game only hands addons as a protected code
@@ -1299,6 +1335,17 @@ ok(skb.attrs.macrotext == "" and has(SN.prints, "your rank in Nerdeskolen may no
 SN.shift = false
 ok(not has(KP.prints, "in the guild window:") and not has(SN.prints, "in the guild window:"), "no errors with the crosses")
 
+-- The founder: the gold elite dragon in line before his name, and on nobody else's.
+local founderRow, otherRow = MemberRow(SN, "Sexy Neophyte"), MemberRow(SN, "Ny Spiller")
+ok(founderRow and founderRow.name:GetText() == "|A:nameplates-icon-elite-gold:16:16|a" .. SN.R.ClassName("Sexy Neophyte", "WARRIOR"),
+	"Sexy Neophyte's name in Members has the elite dragon before it: " .. tostring(founderRow and founderRow.name:GetText()))
+ok(otherRow and otherRow.name:GetText() == SN.R.ClassName("Ny Spiller", otherRow.item.class) and not otherRow.name:GetText():find("elite", 1, true),
+	"and nobody else's does: " .. tostring(otherRow and otherRow.name:GetText()))
+ok(founderRow.founder.shown and not otherRow.founder.shown, "the dragon's hover frame is on his row only")
+founderRow.founder.scripts.OnEnter(founderRow.founder)
+ok(SN.env.GameTooltip.tlines[1] == "Sexy Neophyte" and has(SN.env.GameTooltip.tlines, "The founder of Nerdelandslaget: Riket."),
+	"the mouse on the dragon says he founded Riket: " .. table.concat(SN.env.GameTooltip.tlines, " / "))
+
 -- A client without any of the templates still builds, with plain stand-ins.
 local F = Client("Frida Fjell", "Nerdelandslaget II", { noTemplates = true, class = "MAGE" })
 F.env.Nerdelandslaget = { modules = { { key = "lfg", title = "Dungeon Finder", toggle = function() end } } }
@@ -1413,6 +1460,309 @@ GB.money = 25000000
 GB.Fire("PLAYER_MONEY")
 Advance(35)
 ok(mp.gold.text.text:find(GA.R.FormatGold((GA.R.GoldTotal())), 1, true) and Gold(GA, "Rik Rita") == 25000000, "and follows new gold while open")
+
+-- Gear (1.9): every Riket works out its average item level and GearScore and tells the others (E).
+local IS = GA.R.ItemScore
+ok(IS(4, 66, "INVTYPE_HEAD") == 62 and IS(3, 60, "INVTYPE_FINGER") == 34 and IS(4, 70, "INVTYPE_2HWEAPON") == 136
+	and IS(3, 60, "INVTYPE_RANGED") == 19 and IS(2, 40, "INVTYPE_FEET") == 22, "an item's GearScore, as GearScoreLite counts it")
+ok(IS(4, 130, "INVTYPE_CHEST") == 110 and IS(5, 80, "INVTYPE_WEAPONMAINHAND") == 108 and IS(1, 20, "INVTYPE_WAIST") == 0
+	and IS(0, 1, "INVTYPE_BODY") == nil and IS(6, 60, "INVTYPE_HEAD") == nil,
+	"above item level 120 its other table, legendary x1.3, white almost nothing, shirts and artifacts not at all")
+local KIT = { [1] = 100, [4] = 104, [10] = 109, [11] = 101, [12] = 101, [16] = 102, [18] = 103 }
+local function Kit() local t = {} for k, v in pairs(KIT) do t[k] = v end return t end
+local WA = Client("Geir Gear", "Nerdelandslaget", { gear = Kit() })
+local WB = Client("Berit Bue", "Nørdeklubben", { class = "HUNTER" })
+WB.gear = Kit()
+Advance(30)
+local i, s, q = WA.R.MyGear()
+ok(i == 26 and s == 330 and q == 3, ("our own: item level over 17 slots, the two-hander twice, the shirt left out; GS summed; mostly blue (%s %s %s)"):format(tostring(i), tostring(s), tostring(q)))
+local function GearOf(c, who) local e = c.R.db.gear[who] return e and (e.i .. "/" .. e.s .. "/" .. e.q) end
+ok(GearOf(WA, "Berit Bue") == "26/319/3",
+	"heard across guilds, a hunter's weapons weighed as GearScoreLite does: " .. tostring(GearOf(WA, "Berit Bue")))
+ok(GearOf(WB, "Geir Gear") == "26/330/3" and (WB.R.db.gear["Geir Gear"] or {}).g == "Nerdelandslaget", "both ways, with the guild")
+
+-- A change of gear: told once, after it has settled.
+local function ECount(c) local k = 0 for _, t in ipairs(c.sent) do if t:sub(1, 2) == "E;" then k = k + 1 end end return k end
+local eBefore = ECount(WB)
+WB.gear[16] = 106
+WB.Fire("PLAYER_EQUIPMENT_CHANGED") WB.Fire("PLAYER_EQUIPMENT_CHANGED") WB.Fire("PLAYER_EQUIPMENT_CHANGED")
+Advance(15)
+ok(GearOf(WA, "Berit Bue") == "22/310/3" and ECount(WB) == eBefore + 1, "a new weapon is told once: " .. tostring(GearOf(WA, "Berit Bue")) .. ", " .. (ECount(WB) - eBefore))
+
+-- An item the game hasn't loaded yet: nothing half-counted is sent; it's tried again.
+WB.uncached = { [108] = true }
+WB.gear[1] = 108
+WB.Fire("PLAYER_EQUIPMENT_CHANGED")
+Advance(12)
+ok(GearOf(WA, "Berit Bue") == "22/310/3", "nothing sent while an item isn't loaded")
+WB.uncached = nil
+Advance(12)
+ok(GearOf(WA, "Berit Bue") == "26/358/3", "and sent once it is: " .. tostring(GearOf(WA, "Berit Bue")))
+
+-- Nonsense is dropped; a guild outside the network too.
+local function FakeE(text) WA.Fire("CHAT_MSG_ADDON", "NLRIKET1", text, "CHANNEL", "Fake Faker-Realm") end
+FakeE("E;Nerdelandslaget;abc;1;1") FakeE("E;Nerdelandslaget;5000;1;1") FakeE("E;Some Other Guild;60;700;4")
+FakeE("E;Nerdelandslaget;60;700;9") FakeE("E;Nerdelandslaget;60;700")
+ok(WA.R.db.gear["Fake Faker"] == nil, "no gear from nonsense or outside the network")
+FakeE("E;Nerdelandslaget;61;905;4")
+ok(GearOf(WA, "Fake Faker") == "61/905/4", "a good one is kept")
+WA.R.db.gear["Fake Faker"].t = WA.env.time() - 61 * 86400
+ok(WA.R.GearOf("Fake Faker") == nil and WA.R.db.gear["Fake Faker"] == nil, "and forgotten after 60 days")
+
+-- The colours: the iLvl in the quality most worn, the GS in GearScore's steps.
+local UIw = WA.ns.UI
+ok(UIw.GearText({ i = 61, s = 905, q = 4 }, "ilvl") == "|cffa335ee61|r" and UIw.GearText({ i = 61, s = 905, q = 4 }, "gs") == "|cffa335ee905|r",
+	"purple: " .. UIw.GearText({ i = 61, s = 905, q = 4 }, "gs"))
+ok(UIw.GearText({ i = 40, s = 399, q = 2 }, "gs"):find("9d9d9d", 1, true) and UIw.GearText({ i = 40, s = 400, q = 2 }, "gs"):find("1eff00", 1, true)
+	and UIw.GearText({ i = 40, s = 650, q = 2 }, "gs"):find("0070dd", 1, true) and UIw.GearText({ i = 40, s = 1050, q = 2 }, "gs"):find("ff8000", 1, true),
+	"GS steps: grey, green from 400, blue from 650, orange from 1050")
+ok(UIw.GearText(nil, "gs"):find("-", 1, true), "a dash for someone without Riket")
+
+-- In the Members page: the two columns, a tooltip on each header, sorting, and the row's tooltip.
+Advance(200)
+WA.ns.UI.Open(1)
+local wp = WA.ns.UI.pages[1]
+wp:Refresh()
+local function WRow(name) for _, r in ipairs(wp.list.box.rows) do if r.item and r.item.name == name then return r end end end
+local me, berit = WRow("Geir Gear"), WRow("Berit Bue")
+ok(#wp.headers == 6 and me and me.ilvl.shown == false and me.gs.shown == false and WA.R.db.features.gear == false,
+	"special features are off at first: no gear columns, though the gear is heard")
+berit.scripts.OnEnter(berit)
+ok(not has(WA.env.GameTooltip.tlines, "Gear: item level 26, GearScore 358"), "nor gear in the row's tooltip")
+
+-- Special features: the button in the top bar opens the ticks.
+local fb, fpanel = WA.ns.UI.featuresButton, WA.ns.UI.featuresPanel
+ok(fb and fb.text == "Special features" and fb.parent == WA.env.NLRiketFrame and fb.points[1][1] == "TOPRIGHT" and fb.points[1][4] == -212,
+	"a Special features button in the top bar, left of the promote button and the profession filter")
+ok(fpanel and not fpanel.shown, "its panel hidden until clicked")
+fb.scripts.OnClick(fb)
+ok(fpanel.shown and fpanel.checks.gear and fpanel.checks.jOpensRiket and fpanel.checks.gear.checked == false and fpanel.checks.jOpensRiket.checked == false,
+	"a click shows two ticks, both off")
+ok(fpanel.checks.gear.label.text == "iLvl and GearScore" and fpanel.checks.jOpensRiket.label.text == "J opens Riket", "named for what they do")
+fpanel.checks.gear.checked = true
+fpanel.checks.gear.scripts.OnClick(fpanel.checks.gear)
+ok(WA.R.db.features.gear == true, "ticking iLvl and GearScore keeps it")
+me, berit = WRow("Geir Gear"), WRow("Berit Bue")
+ok(#wp.headers == 8 and wp.headers[6].label.text == "iLvl" and wp.headers[7].label.text == "GS" and wp.headers[8].label.text == "Zone"
+	and me.ilvl.shown and me.gs.shown, "and the page has the two columns at once, between Discord and Zone")
+fb.scripts.OnClick(fb)
+ok(not fpanel.shown, "a second click on the button closes the panel")
+ok(me and me.ilvl.text == "|cff0070dd26|r" and me.gs.text:find("330", 1, true), "our own row: " .. tostring(me and me.ilvl.text) .. " " .. tostring(me and me.gs.text))
+ok(berit and berit.gs.text:find("358", 1, true), "the other guild's row: " .. tostring(berit and berit.gs.text))
+wp.headers[6].scripts.OnEnter(wp.headers[6])
+ok(WA.env.GameTooltip.tlines[1] == "iLvl: average item level" and has(WA.env.GameTooltip.tlines, "divided by 17 slots"), "the iLvl header explains itself")
+wp.headers[7].scripts.OnEnter(wp.headers[7])
+ok(WA.env.GameTooltip.tlines[1] == "GS: GearScore" and has(WA.env.GameTooltip.tlines, "x slot weight x 1.86"), "and the GS header")
+wp.headers[7].scripts.OnClick(wp.headers[7])
+ok(WA.R.db.memberSort.key == "gs" and WA.R.db.memberSort.desc == true and wp.list.items[1].name == "Berit Bue", "GS: the first click sorts highest first")
+berit = WRow("Berit Bue")
+berit.scripts.OnEnter(berit)
+ok(has(WA.env.GameTooltip.tlines, "Gear: item level 26, GearScore 358"), "the row's tooltip has the gear")
+fb.scripts.OnClick(fb)
+fpanel.checks.gear.checked = false
+fpanel.checks.gear.scripts.OnClick(fpanel.checks.gear)
+me = WRow("Geir Gear")
+ok(WA.R.db.features.gear == false and #wp.headers == 6 and wp.headers[6].label.text == "Zone" and me.ilvl.shown == false
+	and WA.R.db.memberSort.key == "guild", "unticked: the columns go again, and a sort by GS goes back to guild")
+local eNow = ECount(WA)
+Advance(WA.R.HELLO_EVERY * WA.R.GOLD_EVERY + 5)
+ok(ECount(WA) > eNow, "the gear is still told to the others with the feature off, so their columns fill")
+
+-- J opens Riket: the guild window, as it opens, shows Riket's page in place of Blizzard's chat.
+WA.ns.UI.Toggle()   -- (closes the window, Riket and all)
+ok(not WA.env.CommunitiesFrame.shown, "the window closed")
+WA.env.ToggleGuildFrame()
+Advance(1)
+ok(WA.env.CommunitiesFrame.shown and not WA.env.NLRiketFrame.shown, "off: J opens the guild window as Blizzard has it")
+WA.env.ToggleGuildFrame()
+WA.R.db.features.jOpensRiket = true
+WA.R.db.tab = 1
+WA.env.ToggleGuildFrame()
+Advance(1)
+ok(WA.env.CommunitiesFrame.shown and WA.env.NLRiketFrame.shown and wp.shown and WA.env.NLRiketTabMembers.checked
+	and WA.env.CommunitiesFrame.ChatTab.checked == false, "on: J opens it on Riket's Members page")
+WA.env.CommunitiesFrame.ChatTab.scripts.OnClick(WA.env.CommunitiesFrame.ChatTab)
+ok(not WA.env.NLRiketFrame.shown, "and the window's own chat tab still takes you to Blizzard's chat")
+WA.env.ToggleGuildFrame()
+WA.R.db.features.jOpensRiket = false
+ok(not has(WA.prints, "in the guild window:"), "no errors with the special features")
+WA.R.db.memberSort.key, WA.R.db.memberSort.desc = "guild", false
+
+---------------------------------------------------------------------------
+-- Discord verification (Verify.lua): a special feature for each guild's leaders, off at first
+---------------------------------------------------------------------------
+
+-- A test key (made with openssl; only its public modulus is here) and codes it signed.
+local TEST_KEY = "E8C5B1F8F60241D3179237119860B00E49779388C1BEE155F2212FC2726A2E8EBC1C012DB75714F20048ED5180A8D839A6940A136F86688D309388A20DDEB683F9F747D88C562A121C2BE1827C456752142D3F4F77C8173F18300D7D7D9FA37D6D5AF05A2F6FA47D37642AFA31D910935B0778222D0CBAD0646761438B5713389E2EAEDB6FFC6619B50FBB5F6C2208484242D67790E1EB95693E367C037892A047F0550C5922A32888BDD49F934FE48F76E81BAB7B6D2BA535554D75EE1348E03AFF80576D15B7D65DF40B8E7F6C7254885517A13817AA850DA10F151CFD8655462C39887EF26999A4997C12DFCBBDE4F188B02BECE3A709F0DB393D47DC2085"
+local CODE_VIDAR = "NL1.MXwyMjIyMjIyMjIyMjIyMjIyMjJ8dmlkYXJfZGN8VmlkYXIgVmFubGlnfDEwMDA.HZXlNpheMLHWcMN3-EAwBaHHJrte6veqK2Po3HWnbvr5AmFgRxrMREb9BG0JWb-QkuoPWVSrwn-tRkZ9RkRHKfgrJ30BDpPZtgD62KrpuVea7bZfSJVqxIFi9bwLP_DQOg6IixdwFf7H27YFvz5M0pBV4nMuwS0CqgfHZfMT0AxcocLBqbTK-g0qHak3pFqxR_wbjtd55egQER3POUwpWrRpdOa7VY2W5bvXYpH7pT9vH9CLeXHObFMJVNJpJW8bRzAcGjiMtPMZz_lF9zdmoNDWcbyrp_ZUweUcbkXACiJ-LPCNM4giyiRreOFuvp5jv8jxAE4T7QkmvIWvcc3IPQ"
+local CODE_OTHER = "NL1.MXwzMzMzMzMzMzMzMzMzMzMzMzN8c29tZW9uZV9kY3xTb21lb25lIEVsc2V8MTAwMA.j1A1rUeAMove_P1bh07KfjdK92ReuaQzH2vbnnCHaV4jCONih6zAbTNDafWB9SYfu3JrCtwoDSj8TYdw6aLVBQ-cnOWtkWQdSfH2IMm0OTLFazeZLRo4Uxik7RrgV1q3HIXG2r-XQ8uVBiagdREoPxOXRP-e8aG7UrTs3SV9u1SNldQKpy6ygwpMhS2Eu_j2Kg_2VDXRMdJb9FmYr-iT50VfZMe66x0_W_bm4wVtU8dgW8N4zqjFniOFJTdZCo7fvdPYhgm8BmYtGNBFuJH7D0BnJ36Gay75YwEmBi9bP81PVPR_IENTWi7F8ra2i6jjkA1SrXhpXY39sbPvOjrpTw"
+local CODE_SN = "NL1.MXw0NDQ0NDQ0NDQ0NDQ0NDQ0NDR8bmVvcGh5dGV8U2V4eSBOZW9waHl0ZXwxMDAw.gCbRknkwlI_LIs74_J8sk8PVhKDRM7hixLQzZ_Jmj3BpU638tfDrPPISOmCkBile-SRa4G_JIIs0tEzEqE0eRVHGGxEAxHQHc0SNXy68SdhgyfpMlJuHUOquaPXjMd_1g7xiFLv3B_wJPHnVx5yhcRkQUgG5gpyDHc1v3aiErIRPRqGBbaXeI30mlzn9AKDHScpWoF38XsiotKfR4WRVOTRclAfhlDlxbLyRKuFrWtX7C0aTLkdvrcL7usiqqULa4Fl7uk5QbO4cJEFe2TzjM_s29LgQl7GXZqXBPjFOOSW7l-X5yjvq5gkSMTavlvZxCiHsiG4_ul7XOzV9zisEGw"
+local Vf = A.ns.Verify
+ok(Vf.Hex(Vf.SHA256("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	and Vf.Hex(Vf.SHA256("")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	and Vf.Hex(Vf.SHA256(string.rep("a", 1000))) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3",
+	"SHA-256 as the standard has it, across blocks too")
+ok(Vf.Unbase64("aGVsbG8gd29ybGQ") == "hello world" and Vf.Unbase64("a$b") == nil, "base64url read, nonsense refused")
+ok(Vf.KEY == nil, "no key until Riket's bot exists")
+local r0, why0 = Vf.Read(CODE_VIDAR)
+ok(r0 == nil and why0 == "nokey", "so no code can be checked yet")
+local rv = Vf.Read(CODE_VIDAR, TEST_KEY)
+ok(rv and rv.name == "Vidar Vanlig" and rv.discord == "vidar_dc" and rv.id == "222222222222222222" and rv.t == 1000,
+	"a code signed by the key is read: who, which Discord, when")
+local forged = CODE_VIDAR:gsub("dmlkYXJfZGN8", "dmlkYXJfZGR8")   -- (vidar_dc -> vidar_dd in the payload)
+local rf, whyf = Vf.Read(forged, TEST_KEY)
+ok(rf == nil and whyf == "forged", "a changed payload fails the signature: " .. tostring(whyf))
+local sigBad = CODE_VIDAR:sub(1, -3) .. (CODE_VIDAR:sub(-2, -2) == "A" and "B" or "A") .. CODE_VIDAR:sub(-1)
+ok(Vf.Read(sigBad, TEST_KEY) == nil and Vf.Read("NL1.abc", TEST_KEY) == nil and Vf.Read("hello", TEST_KEY) == nil,
+	"a changed signature and nonsense too")
+
+local VROSTER = { { "Vera Leder", 60, "MAGE", true, 1, "Officer", "vera_dc" }, { "Vidar Vanlig", 60, "WARRIOR", true, 3, "Member", "vidar_dc" },
+	{ "Vilde Venn", 60, "PRIEST", true, 3, "Member", "vilde_dc" } }
+local VL = Client("Vera Leder", "Nerdeverket", { rankIndex = 1, roster = VROSTER })
+local VV = Client("Vidar Vanlig", "Nerdeverket", { rankIndex = 3, roster = VROSTER })
+local VW = Client("Vilde Venn", "Nerdeverket", { rankIndex = 3, roster = VROSTER })
+for _, c in ipairs(clients) do c.ns.Verify.KEY = TEST_KEY end
+Advance(30)
+for _, c in ipairs({ VL, VV, VW }) do c.ns.Members.ReadOwn() end
+ok(not VV.ns.Verify.IsOn("Nerdeverket") and VV.R.db.verifyOn["Nerdeverket"] == nil, "off in every guild at first")
+ok(VL.ns.Verify.ICanLead() and not VV.ns.Verify.ICanLead() and SN.ns.Verify.ICanLead("Nerdeverket"),
+	"rank 1 may lead in her guild, a member may not, the admin may in any")
+ok(not VV.ns.Verify.Set("Nerdeverket", true) and VV.R.db.verifyOn["Nerdeverket"] == nil, "a member can't turn it on")
+local okUse, whyUse = VV.ns.Verify.Use(CODE_VIDAR)
+ok(not okUse and whyUse == "off", "nor use a code while it is off")
+
+-- The leader's tick: only leaders and the admin see it; it warns, and asks before it goes on.
+local function Features(c)
+	c.ns.UI.Open(1)
+	local b, p = c.ns.UI.featuresButton, c.ns.UI.featuresPanel
+	if p.shown then b.scripts.OnClick(b) end
+	b.scripts.OnClick(b)
+	return p
+end
+local vvp = Features(VV)
+ok(not vvp.leaderHead.shown and #vvp.leaders == 0, "a member sees no leader tick")
+local vlp = Features(VL)
+local lt = vlp.leaderRows[1]
+ok(vlp.leaderHead.shown and #vlp.leaders == 1 and lt.shown and lt.label.text == "Discord verification for Nerdeverket" and lt.checked == false,
+	"the guild's rank 1 sees one tick, for her guild, off")
+lt.scripts.OnEnter(lt)
+ok(has(VL.env.GameTooltip.tlines, "Off.") and has(VL.env.GameTooltip.tlines, "|cffff4040Warning:|r Everyone in Nerdeverket is then asked")
+	and has(VL.env.GameTooltip.tlines, "Discord ID are shared"), "its tooltip warns what it does: " .. table.concat(VL.env.GameTooltip.tlines, " / "))
+lt.checked = true
+lt.scripts.OnClick(lt)
+ok(lt.checked == false and vlp.ask.shown and vlp.ask.text.text:find("Turn on Discord verification for Nerdeverket?", 1, true)
+	and vlp.ask.text.text:find("Warning", 1, true) and not VL.ns.Verify.IsOn("Nerdeverket"),
+	"ticking it doesn't turn it on: a second warning asks first")
+vlp.ask.no.scripts.OnClick(vlp.ask.no)
+ok(not vlp.ask.shown and not VL.ns.Verify.IsOn("Nerdeverket"), "Cancel leaves it off")
+lt.checked = true
+lt.scripts.OnClick(lt)
+vlp.ask.yes.scripts.OnClick(vlp.ask.yes)
+ok(VL.ns.Verify.IsOn("Nerdeverket") and lt.checked == true and not vlp.ask.shown, "Turn on turns it on")
+Advance(10)
+ok(VV.ns.Verify.IsOn("Nerdeverket") and VW.ns.Verify.IsOn("Nerdeverket") and VV.R.db.verifyOn["Nerdeverket"].by == "Vera Leder",
+	"the whole guild hears it, from a leader they see in their roster")
+
+-- A member saying it is on, or off, is not believed.
+VV.R.Send("S;Nerdeverket;0;" .. (VV.env.time() + 5) .. ";Vidar Vanlig")
+Advance(5)
+ok(VW.ns.Verify.IsOn("Nerdeverket"), "a member's own switch is ignored")
+VV.R.Send("S;Nerdeverket;0;" .. (VV.env.time() + 5) .. ";Kim Ukjent")
+Advance(5)
+ok(VW.ns.Verify.IsOn("Nerdeverket"), "and one naming someone not a leader")
+
+-- The Discord tab: the code box shows once it is on; a code for someone else, or forged, is refused.
+VV.ns.UI.Open(3)
+local vdp = VV.ns.UI.pages[3]
+vdp:Refresh()
+ok(vdp.vbox.shown and vdp.vinfo.text:find("/riket verify Vidar Vanlig", 1, true) and vdp.vstate.text == "Not verified yet.",
+	"the Discord tab asks for the code, with the bot command for this character")
+vdp.vinput.text = CODE_OTHER
+vdp.vbtn.scripts.OnClick(vdp.vbtn)
+ok(vdp.vstate.text:find("another character", 1, true) and VV.R.db.proofs["Vidar Vanlig"] == nil, "someone else's code is refused")
+vdp.vinput.text = forged
+vdp.vbtn.scripts.OnClick(vdp.vbtn)
+ok(vdp.vstate.text:find("isn't signed", 1, true), "a forged one too")
+vdp.vinput.text = "  " .. CODE_VIDAR .. "  "
+vdp.vbtn.scripts.OnClick(vdp.vbtn)
+ok(VV.ns.Verify.Verified("Vidar Vanlig", "vidar_dc") and vdp.vstate.text:find("Verified as vidar_dc", 1, true) and has(VV.prints, "your Discord name is verified: vidar_dc."),
+	"his own code verifies him: " .. tostring(vdp.vstate.text))
+Advance(30)
+ok(VW.ns.Verify.Verified("Vidar Vanlig", "vidar_dc") and A.ns.Verify.Verified("Vidar Vanlig", "vidar_dc"),
+	"the others get his code and check it themselves, in his guild and the others")
+local nparts = math.ceil(#CODE_VIDAR / 180)
+for i = 1, nparts do VW.R.Send(("V;Nerdeverket;%d;%d;%s"):format(i, nparts, CODE_VIDAR:sub((i - 1) * 180 + 1, i * 180))) end
+Advance(5)
+ok(A.R.db.proofs["Vilde Venn"] == nil, "a code passed on by someone else is not theirs")
+
+-- Members: the mark after a verified Discord name, and in the row's tooltip.
+VW.ns.UI.Open(1)
+local vwp = VW.ns.UI.pages[1]
+vwp:Refresh()
+local vidRow, vilRow
+for _, r in ipairs(vwp.list.box.rows) do
+	if r.item and r.item.name == "Vidar Vanlig" then vidRow = r elseif r.item and r.item.name == "Vilde Venn" then vilRow = r end
+end
+ok(vidRow and vidRow.discord.text == "vidar_dc " .. VW.ns.UI.CHECK_MARK and vilRow and vilRow.discord.text == "vilde_dc",
+	"Members marks the verified Discord name, and only it: " .. tostring(vidRow and vidRow.discord.text))
+vidRow.scripts.OnEnter(vidRow)
+ok(has(VW.env.GameTooltip.tlines, "Discord: vidar_dc " .. VW.ns.UI.CHECK_MARK .. " verified"), "and says so in the tooltip")
+
+-- The admin: a tick for every guild, and he can take a verification back.
+local snp = Features(SN)
+local snGuilds = table.concat(snp.leaders, ",")
+ok(#snp.leaders >= 2 and snGuilds:find("Nerdeverket", 1, true) and snGuilds:find("Nerdeskolen", 1, true), "the admin gets a tick for every guild: " .. snGuilds)
+ok(SN.ns.Verify.Set("Nerdeverket", false) and SN.ns.Verify.Set("Nerdeverket", true), "and may turn any of them off and on")
+Advance(10)
+ok(VW.ns.Verify.IsOn("Nerdeverket") and VW.R.db.verifyOn["Nerdeverket"].by == "Sexy Neophyte", "his say reaches the guild")
+SN.ns.Verify.Revoke("Vidar Vanlig")
+Advance(30)
+ok(not VW.ns.Verify.Verified("Vidar Vanlig", "vidar_dc") and not VV.ns.Verify.Verified("Vidar Vanlig", "vidar_dc"),
+	"the admin takes Vidar's verification back, for everyone")
+local okAgain, whyAgain = VV.ns.Verify.Use(CODE_VIDAR)
+ok(not okAgain and whyAgain == "revoked", "and the old code doesn't work again")
+VV.R.Send("U;Vilde Venn;99999")
+Advance(5)
+ok(VW.R.db.revoked["Vilde Venn"] == nil, "only the admin can take one back")
+
+-- Promoting: with verification on in the guild (and the bot's key in place), only ferskinger
+-- with a verified Discord name are promoted. Without it nothing changes.
+local basePlan = KP.ns.Promote.Plan()
+ok(basePlan.allowed and #basePlan.list > 0 and not basePlan.verify and #basePlan.unverified == 0,
+	"off in Nerdeskolen: the promote button works as before (" .. table.concat(basePlan.list, ",") .. ")")
+SN.ns.Verify.Set("Nerdeskolen", true)
+Advance(10)
+ok(KP.ns.Verify.IsOn("Nerdeskolen"), "the admin turns it on in Nerdeskolen")
+local vPlan = KP.ns.Promote.Plan()
+ok(vPlan.verify and #vPlan.list == 0 and table.concat(vPlan.unverified, ",") == table.concat(basePlan.list, ","),
+	"on: nobody unverified is promoted; they are listed as not verified: " .. table.concat(vPlan.unverified, ","))
+local first = basePlan.list[1]
+KP.R.db.discords[first] = "first_dc"
+KP.R.db.proofs[first] = { id = "5", discord = "first_dc", t = 1000, code = "x" }
+vPlan = KP.ns.Promote.Plan()
+ok(table.concat(vPlan.list, ",") == first and not table.concat(vPlan.unverified, ","):find(first, 1, true),
+	"one with a verified Discord name is promoted again: " .. table.concat(vPlan.list, ","))
+local kbtn = KP.env.NLRiketPromoteButton
+kbtn.plan = nil
+KP.R.db.proofs[first] = nil
+kbtn.scripts.PreClick(kbtn, "LeftButton", false)
+ok(kbtn.attrs.macrotext == "" and has(KP.prints, "no verified Discord name yet."), "a click with nobody verified promotes nobody and says why")
+kbtn.scripts.OnEnter(kbtn)
+ok(has(KP.env.GameTooltip.tlines, "Discord verification is on in your guild: only players with a verified Discord name are promoted."),
+	"the button's tooltip says so")
+KP.ns.Verify.KEY = nil
+ok(not KP.ns.Promote.Plan().verify and #KP.ns.Promote.Plan().list == #basePlan.list, "and without the bot's key nothing changes, though it is on")
+KP.ns.Verify.KEY = TEST_KEY
+SN.ns.Verify.Set("Nerdeskolen", false)
+Advance(10)
+
+-- The leader turns it off again.
+VL.ns.Verify.Set("Nerdeverket", false)
+Advance(10)
+VV.ns.UI.pages[3]:Refresh()
+ok(not VV.ns.Verify.IsOn("Nerdeverket") and not VV.ns.UI.pages[3].vbox.shown, "off again: the code box goes")
+ok(not has(VL.prints, "in the guild window:") and not has(VV.prints, "in the guild window:") and not has(SN.prints, "in the guild window:"),
+	"no errors with Discord verification")
 
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })

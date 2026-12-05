@@ -157,8 +157,16 @@ end
 -- What the button would do now: { allowed, reason, from, to, steps, list = { names } }. Not
 -- allowed: reason says why (for the tooltip and the chat), and the button stays hidden, but for
 -- Riket's admin.
+-- With Discord verification on in our guild (Verify.lua) and Riket's bot key in place, only
+-- players whose Discord name is verified are promoted; the others go in plan.unverified. Until
+-- then (no key yet, or the guild hasn't turned it on) nothing changes.
+function PR.NeedsVerified(guild)
+	local V = ns.Verify
+	return V ~= nil and V.KEY ~= nil and guild ~= nil and V.IsOn(guild)
+end
+
 function PR.Plan()
-	local plan = { list = {} }
+	local plan = { list = {}, unverified = {} }
 	local guild = R.MyGuild()
 	if not guild then plan.reason = "You are in no nerd guild." return plan end
 	local ranks = PR.Ranks()
@@ -174,6 +182,7 @@ function PR.Plan()
 	end
 	if CanGuildPromote and not Try(CanGuildPromote) then plan.reason = ("Your rank in %s may not promote."):format(guild) return plan end
 	plan.allowed, plan.from, plan.to, plan.steps = true, from, to, from - to
+	plan.verify = PR.NeedsVerified(guild)
 	local me = R.Me()
 	for i = 1, tonumber((Try(GetNumGuildMembers))) or 0 do
 		local ok, name, _, rankIndex, _, _, _, note, _, online, _, _, _, _, _, _, _, guid = pcall(GetGuildRosterInfo, i)
@@ -183,10 +192,15 @@ function PR.Plan()
 			if guid and C_GuildInfo and C_GuildInfo.IsGuildRankAssignmentAllowed then
 				fine = Try(C_GuildInfo.IsGuildRankAssignmentAllowed, guid, to + 1) ~= false
 			end
-			if fine then plan.list[#plan.list + 1] = name end
+			if fine and plan.verify and not ns.Verify.Verified(name, R.DiscordOf(name)) then
+				plan.unverified[#plan.unverified + 1] = name
+			elseif fine then
+				plan.list[#plan.list + 1] = name
+			end
 		end
 	end
 	table.sort(plan.list)
+	table.sort(plan.unverified)
 	return plan
 end
 
@@ -232,6 +246,12 @@ local function Tip(self)
 	else
 		GameTooltip:AddLine(("Nobody online with the rank %s and a name in their guild note right now."):format(PR.FROM), 0.6, 0.6, 0.6, true)
 	end
+	if plan.verify then
+		GameTooltip:AddLine("Discord verification is on in your guild: only players with a verified Discord name are promoted.", 1, 0.5, 0.25, true)
+		if #plan.unverified > 0 then
+			GameTooltip:AddLine("Not verified yet: " .. table.concat(plan.unverified, ", "), 0.6, 0.6, 0.6, true)
+		end
+	end
 	GameTooltip:AddLine(("For %s and higher."):format(PR.CAPTAIN), 0.6, 0.6, 0.6, true)
 	GameTooltip:Show()
 end
@@ -261,6 +281,9 @@ local function Create()
 		if down == false or down == nil then   -- (say it once, not on both press and release)
 			if not plan.allowed then
 				R.Print((plan.reason or "You can't promote here."):gsub("^You", "you") .. " Nothing was done.")
+			elseif #done == 0 and #(plan.unverified or {}) > 0 then
+				R.Print(("nobody to promote: %s %s no verified Discord name yet."):format(table.concat(plan.unverified, ", "),
+					#plan.unverified == 1 and "has" or "have"))
 			elseif #done == 0 then
 				R.Print(("nobody online with the rank %s and a name in their guild note to promote."):format(PR.FROM))
 			else

@@ -31,7 +31,7 @@ promote button into the guild window (J). Xnik's Dungeon Finder ships with it.
 in this order:
 
 - `Core.lua`: settings, the send queue, the hidden channel `NLRiketNet` (prefix `NLRIKET1`) and
-  the relay election. The protocol (H C O F G N P K Q W X M T) is documented at the top.
+  the relay election. The protocol (H C O F G N P K Q W X M E T S V U; S V U in Verify.lua) is documented at the top.
 - `Chat.lua`: the other guilds' /g.
 - `Members.lua`: online and offline lists, and classes.
 - `Promote.lua`: the secure promote button. Fersking becomes Spiller when the guild note holds a
@@ -39,6 +39,10 @@ in this order:
   shift-click removes that player from the guild (/gremove on its own secure button), shown to
   ranks that may remove (CanGuildRemove), on members below their rank, and to the admin.
 - `Professions.lua`: professions and recipes.
+- `Verify.lua`: Discord verification, a special feature off until a guild master or rank 1 (or the
+  admin) turns it on for the guild. Codes from Riket's Discord bot (not built yet) are checked with
+  RSA-2048 in plain Lua against `V.KEY`, which stays nil until the bot's key pair exists. Only the
+  public modulus goes in the code; the private key is a secret like CF_API_TOKEN.
 - `UI.lua`: everything in the J window: pages, side tabs and the suite tab.
 
 Other files:

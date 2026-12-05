@@ -195,6 +195,10 @@ local function Headers(parent, cols, onSort)
 				onSort(c[4])
 			end)
 		end
+		if c[5] then
+			h:SetScript("OnEnter", function(self) Tip(self, c[5][1], c[5][2], sortable and { "Click to sort" } or nil, "ANCHOR_TOP") end)
+			h:SetScript("OnLeave", HideTip)
+		end
 		headers[#headers + 1] = h
 	end
 	return headers
@@ -210,12 +214,13 @@ local function MarkSort(headers, key, desc)
 	end
 end
 
--- Lays columns out over a width: spec = { { label, share, sortKey }, ... }.
+-- Lays columns out over a width: spec = { { label, share, sortKey, tip }, ... }, where tip is
+-- { title, lines } for the header's tooltip.
 local function Columns(spec, width)
 	local cols, x = {}, 0
 	for i, c in ipairs(spec) do
 		local w = (i == #spec) and (width - x) or math.floor(width * c[2] + 0.5)
-		cols[i] = { c[1], x, w, c[3] }
+		cols[i] = { c[1], x, w, c[3], c[4] }
 		x = x + w
 	end
 	return cols
@@ -461,13 +466,50 @@ UI.Select = Select
 -- Page 1: Members
 ---------------------------------------------------------------------------
 
+local ILVL_TIP = { "iLvl: average item level", {
+	"The item level of everything the character wears, divided by 17 slots (all but the shirt and tabard).",
+	"A two-handed weapon counts twice. An empty slot counts as 0.",
+	"Its colour is the quality most of the gear has.",
+	"Only for players with Riket. Each one's Riket works it out and tells the others." } }
+local GS_TIP = { "GS: GearScore", {
+	"GearScoreLite's formula. Every item gives points:",
+	"(item level - A) / B x slot weight x 1.86",
+	"A and B come from its quality: epic gives the most, grey and white almost nothing.",
+	"Head, chest, legs and one-handers weigh 1, shoulders, waist, feet and hands 0.75, neck, wrists, rings, trinkets and cloak 0.56, two-handers 2, ranged 0.32.",
+	"Its colour: green from 400, blue from 650, purple from 850, orange from 1050.",
+	"Only for players with Riket." } }
+-- The Members columns, and with the gear special feature ticked: iLvl and GS too.
 local MEMBER_SPEC = { { "Name", 0.20, "name" }, { "Level", 0.07, "level" }, { "Guild", 0.18, "guild" },
 	{ "Rank", 0.15, "rank" }, { "Discord", 0.18, "discord" }, { "Zone", 0.22, "zone" } }
-local FIRST_DESC = { level = true }   -- a column's first click: highest level first, the rest A to Z
+local MEMBER_SPEC_GEAR = { { "Name", 0.18, "name" }, { "Level", 0.06, "level" }, { "Guild", 0.16, "guild" },
+	{ "Rank", 0.12, "rank" }, { "Discord", 0.15, "discord" }, { "iLvl", 0.06, "ilvl", ILVL_TIP },
+	{ "GS", 0.06, "gs", GS_TIP }, { "Zone", 0.21, "zone" } }
+local GEAR_KEYS = { ilvl = true, gs = true }
+
+-- A special feature: ticked in the window's top bar, off until then.
+function UI.Feature(key) return R.db ~= nil and type(R.db.features) == "table" and R.db.features[key] == true end
+local FIRST_DESC = { level = true, ilvl = true, gs = true }   -- a column's first click: highest first, the rest A to Z
+
+-- The game's item quality colours, and GearScore's steps through them at level 60.
+UI.QUALITY_COLOR = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000", [6] = "e6cc80", [7] = "00ccff" }
+UI.GS_STEPS = { { 1050, 5 }, { 850, 4 }, { 650, 3 }, { 400, 2 } }
+function UI.GearText(e, which)
+	if not e then return GREY .. "-|r" end
+	local q = e.q
+	if which == "gs" then
+		q = 0
+		for _, step in ipairs(UI.GS_STEPS) do
+			if e.s >= step[1] then q = step[2] break end
+		end
+	end
+	return "|cff" .. (UI.QUALITY_COLOR[q] or "ffffff") .. (which == "gs" and e.s or e.i) .. "|r"
+end
 
 -- What a member is sorted by in a column; nil (unknown) always sorts last.
 local function MemberValue(m, key, mine)
 	if key == "level" then return (m.level and m.level > 0) and m.level or nil
+	elseif key == "ilvl" then return m.gear and m.gear.i or nil
+	elseif key == "gs" then return m.gear and m.gear.s or nil
 	elseif key == "rank" then return m.rankIndex
 	elseif key == "guild" then return m.guild == mine and "" or m.guild:lower()
 	elseif key == "zone" then return (m.zone and m.zone ~= "") and m.zone:lower() or nil
@@ -534,7 +576,25 @@ local function MemberMenu(row)
 		root:CreateTitle(m.name)
 		root:CreateButton("Whisper", function() R.Whisper(m.name) end)
 		root:CreateButton("Invite to group", function() R.Invite(m.name) end)
+		if ns.Verify.IsAdmin(R.Me()) and ns.Verify.ProofOf(m.name) then   -- (Riket's admin only)
+			root:CreateButton("Take back Discord verification", function()
+				ns.Verify.Revoke(m.name)
+				R.Print(m.name .. "'s Discord verification is taken back.")
+			end)
+		end
 	end)
+end
+
+---------------------------------------------------------------------------
+-- The founder: the gold elite dragon in line before his name in Members, a tribute to Riket's maker
+---------------------------------------------------------------------------
+
+UI.FOUNDERS = { ["Sexy Neophyte"] = true }
+UI.DRAGON = "|A:nameplates-icon-elite-gold:16:16|a"   -- (the nameplates' elite dragon)
+function UI.MemberName(name, class)
+	local s = R.ClassName(name, class)
+	if UI.FOUNDERS[name] then return UI.DRAGON .. s end
+	return s
 end
 
 ---------------------------------------------------------------------------
@@ -636,24 +696,74 @@ local function Chest(page)
 end
 
 local function BuildMembers(page, width)
-	local cols = Columns(MEMBER_SPEC, width)
-	page.headers = Headers(page, cols, function(key)
+	-- Two layouts, with and without the gear columns; the special feature picks one, and a row is
+	-- laid out again when the pick changed since its last turn.
+	local function OnSort(key)
 		local s = R.db.memberSort
 		if s.key == key then s.desc = not s.desc
 		else s.key, s.desc = key, FIRST_DESC[key] or false end
 		page:Refresh()
-	end)
+	end
+	local layouts = {}
+	for _, gear in ipairs({ false, true }) do
+		local c = Columns(gear and MEMBER_SPEC_GEAR or MEMBER_SPEC, width)
+		local hs = Headers(page, c, OnSort)
+		for _, h in ipairs(hs) do h:Hide() end
+		layouts[gear] = { cols = c, headers = hs, gear = gear }
+	end
+	local function Lay(row, L)
+		local c = L.cols
+		local function At(fs, col)
+			fs:ClearAllPoints()
+			fs:SetPoint("LEFT", col[2] + 8, 0)
+			fs:SetWidth(col[3] - 12)
+		end
+		At(row.name, c[1])
+		row.name:SetWidth(c[1][3] - 30)   -- (room for the cross)
+		row.kick:ClearAllPoints()
+		row.kick:SetPoint("LEFT", c[1][2] + c[1][3] - 20, 0)
+		At(row.level, c[2]) At(row.guild, c[3]) At(row.rank, c[4]) At(row.discord, c[5])
+		if L.gear then At(row.ilvl, c[6]) At(row.gs, c[7]) end
+		row.ilvl:SetShown(L.gear) row.gs:SetShown(L.gear)
+		At(row.zone, c[#c])
+		row.layout = L
+	end
+	function page:Layout()
+		local L = layouts[UI.Feature("gear")]
+		if self.layout == L then return end
+		if self.layout then for _, h in ipairs(self.layout.headers) do h:Hide() end end
+		for _, h in ipairs(L.headers) do h:Show() end
+		self.layout, self.headers = L, L.headers
+		if not L.gear and GEAR_KEYS[R.db.memberSort.key] then R.db.memberSort.key, R.db.memberSort.desc = "guild", false end
+	end
+	page:Layout()
+	local cols = layouts[false].cols
 	local list = List(page, 20, function(row)
 		row.name = Cell(row, cols[1])
-		row.name:SetWidth(cols[1][3] - 30)   -- (room for the cross)
 		row.kick = ns.Promote.KickCross(row, cols[1][2] + cols[1][3] - 20)
+		-- Over the founder's dragon: a tooltip of its own. Only the mouse's motion stops here;
+		-- clicks go through to the row (whisper, the menu).
+		local fd = CreateFrame("Frame", nil, row)
+		fd:SetSize(18, 18)
+		fd:SetPoint("LEFT", row.name, "LEFT", -1, 0)
+		fd:EnableMouse(true)
+		if fd.SetMouseClickEnabled then fd:SetMouseClickEnabled(false) end
+		fd:SetScript("OnEnter", function(self)
+			Tip(self, row.item and row.item.name, { "The founder of " .. TITLE .. "." })
+		end)
+		fd:SetScript("OnLeave", HideTip)
+		fd:Hide()
+		row.founder = fd
 		row.level = Cell(row, cols[2])
 		row.guild = Cell(row, cols[3])
 		row.rank = Cell(row, cols[4])
 		row.discord = Cell(row, cols[5])
 		row.discord:SetTextColor(0.6, 0.65, 1)
+		row.ilvl = Cell(row, cols[6])
+		row.gs = Cell(row, cols[6])
 		row.zone = Cell(row, cols[6])
 		row.zone:SetTextColor(0.82, 0.82, 0.82)
+		Lay(row, page.layout)
 		row:SetScript("OnClick", function(self, button)
 			if not self.item then return end
 			if self.item.offline then SayOffline(self.item)
@@ -664,7 +774,10 @@ local function BuildMembers(page, width)
 			if not m then return end
 			local lines = { m.guild }
 			if m.rank then lines[#lines + 1] = "Rank: " .. m.rank end
-			if m.discord then lines[#lines + 1] = "Discord: " .. m.discord end
+			if m.discord then
+				lines[#lines + 1] = "Discord: " .. m.discord .. (ns.Verify.Verified(m.name, m.discord) and (" " .. UI.CHECK_MARK .. " verified") or "")
+			end
+			if m.gear and UI.Feature("gear") then lines[#lines + 1] = ("Gear: item level %d, GearScore %d"):format(m.gear.i, m.gear.s) end
 			local note, officer = M.NoteOf(m.name), M.OfficerNoteOf(m.name)
 			if note then lines[#lines + 1] = "Note: " .. note end
 			if officer then lines[#lines + 1] = "Officer note: " .. officer end
@@ -678,12 +791,16 @@ local function BuildMembers(page, width)
 		end)
 		row:SetScript("OnLeave", HideTip)
 	end, function(row, m)
+		if row.layout ~= page.layout then Lay(row, page.layout) end
 		row:SetAlpha(m.offline and 0.55 or 1)
-		row.name:SetText(R.ClassName(m.name, m.class))
+		row.name:SetText(UI.MemberName(m.name, m.class))
+		row.founder:SetShown(UI.FOUNDERS[m.name] == true)
 		row.level:SetText(m.level and m.level > 0 and m.level or "")
 		row.guild:SetText(GuildTag(m.guild))
 		row.rank:SetText(m.rank or "")
-		row.discord:SetText(m.discord or "")
+		row.discord:SetText(m.discord and (ns.Verify.Verified(m.name, m.discord) and (m.discord .. " " .. UI.CHECK_MARK) or m.discord) or "")
+		row.ilvl:SetText(UI.GearText(m.gear, "ilvl"))
+		row.gs:SetText(UI.GearText(m.gear, "gs"))
 		if m.found then   -- found by a note: the note, where the zone was
 			row.zone:SetText(GREY .. m.found .. "|r")
 		else
@@ -727,6 +844,7 @@ local function BuildMembers(page, width)
 	hint:SetPoint("RIGHT", chest, "LEFT", -16, 0)   -- (cut short rather than under the war chest)
 
 	function page:Refresh()
+		self:Layout()
 		local items, hidden = {}, 0
 		local q = R.Fold(strtrim(search:GetText() or ""))
 		local function Add(m)
@@ -742,13 +860,14 @@ local function BuildMembers(page, width)
 			if e then
 				for _, m in ipairs(e.list) do
 					Add({ name = m.name, level = m.level, class = m.class, zone = m.zone, guild = g,
-						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name) })
+						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name),
+						gear = R.GearOf(m.name) })
 				end
 			end
 		end
 		for _, m in ipairs(M.Offline()) do
 			if R.db.memberOffline or q ~= "" then   -- (a search looks among who is offline too)
-				m.offline, m.discord = true, R.DiscordOf(m.name)
+				m.offline, m.discord, m.gear = true, R.DiscordOf(m.name), R.GearOf(m.name)
 				Add(m)
 			else
 				hidden = hidden + 1
@@ -1115,6 +1234,52 @@ local function BuildDiscord(page, width)
 		"Their lines always show in the guild window's guild chat. This puts them in your normal chat windows as well.")
 	show:SetPoint("TOPLEFT", noteInfo, "BOTTOMLEFT", -2, -22)
 
+	-- Discord verification, once the guild's leaders have turned it on (Verify.lua).
+	local vbox = CreateFrame("Frame", nil, page)
+	vbox:SetPoint("TOPLEFT", show, "BOTTOMLEFT", 2, -18)
+	vbox:SetSize(textWidth, 110)
+	local vhead = Text(vbox, "GameFontNormal")
+	vhead:SetPoint("TOPLEFT")
+	vhead:SetText("Verify your Discord name")
+	local vinfo = Text(vbox, "GameFontHighlightSmall")
+	vinfo:SetPoint("TOPLEFT", vhead, "BOTTOMLEFT", 0, -6)
+	vinfo:SetWidth(textWidth)
+	vinfo:SetWordWrap(true)
+	local vinput = Input(vbox)
+	vinput:SetSize(360, 20)
+	vinput:SetMaxLetters(1000)
+	vinput:SetPoint("TOPLEFT", vinfo, "BOTTOMLEFT", 6, -8)
+	local vbtn = Button(vbox, "Verify", 100)
+	vbtn:SetPoint("LEFT", vinput, "RIGHT", 12, 0)
+	local vstate = Text(vbox, "GameFontHighlightSmall")
+	vstate:SetPoint("TOPLEFT", vinput, "BOTTOMLEFT", -6, -8)
+	vstate:SetWidth(textWidth)
+	vstate:SetWordWrap(true)
+	local WHY = {
+		nokey = "|cffff8040Riket's Discord bot isn't running yet, so no code can be checked.|r",
+		bad = "|cffff4040That isn't a code from Riket's bot. Copy all of it, from NL1. to the end.|r",
+		forged = "|cffff4040That code isn't signed by Riket's bot.|r",
+		other = "|cffff4040That code is for another character. Ask the bot again with this character's name.|r",
+		revoked = "|cffff4040Riket's admin has taken that code back. Ask the bot for a new one.|r",
+		off = "|cffff8040Discord verification is off in your guild.|r",
+	}
+	local function Verify()
+		local ok, r = ns.Verify.Use(vinput:GetText())
+		if ok then
+			vinput:SetText("")
+			vinput:ClearFocus()
+			R.Print("your Discord name is verified: " .. r.discord .. ".")
+			page:Refresh()
+		else
+			vstate:SetText(WHY[r] or WHY.bad)
+		end
+	end
+	vinput:SetScript("OnEnterPressed", Verify)
+	vinput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	vbtn:SetScript("OnClick", Verify)
+	vbox:Hide()
+	page.vbox, page.vinput, page.vbtn, page.vstate, page.vinfo = vbox, vinput, vbtn, vstate, vinfo
+
 	local function Save()
 		if UI.SaveDiscord(input:GetText()) then
 			input:ClearFocus()
@@ -1151,7 +1316,197 @@ local function BuildDiscord(page, width)
 		elseif not can then noteInfo:SetText("Your rank can't edit guild notes. Ask an officer to put your Discord name there.")
 		else noteInfo:SetText("It shows in the guild roster, also for those without Riket.") end
 		show:SetChecked(R.db.toChatFrame and true or false)
+		local g = R.MyGuild()
+		vbox:SetShown(g ~= nil and ns.Verify.IsOn(g))
+		if vbox:IsShown() then
+			vinfo:SetText(("Your guild has turned on Discord verification. In the nerds' Discord, write |cffffffff/riket verify %s|r and Riket's bot sends you a code. Paste it here.")
+				:format(R.Me() or "your character"))
+			local p = ns.Verify.ProofOf(R.Me())
+			if p and ns.Verify.Verified(R.Me(), d) then
+				vstate:SetText(UI.CHECK_MARK .. " |cff40ff40Verified as " .. p.discord .. ".|r")
+			elseif p then
+				vstate:SetText("|cffff8040Verified as " .. p.discord .. ", but your Discord name is now " .. tostring(d) .. ". Paste the code again, or ask the bot for a new one.|r")
+			elseif not vinput:HasFocus() then
+				vstate:SetText(ns.Verify.KEY and "Not verified yet." or WHY.nokey)
+			end
+		end
 	end
+end
+
+---------------------------------------------------------------------------
+-- Special features: a button in the top bar, left of the promote button (Members) and the
+-- profession filter, on every page. It opens a small panel of ticks; each feature is off until
+-- ticked, and the ticks are kept for the whole account.
+---------------------------------------------------------------------------
+
+UI.FEATURES = {
+	{ key = "gear", label = "iLvl and GearScore",
+		tip = "Two columns in Members: each nerd's average item level and GearScore. Only players with Riket have them." },
+	{ key = "jOpensRiket", label = "J opens Riket",
+		tip = "The guild window opens on Riket's page (Members at first) instead of Blizzard's guild chat." },
+}
+
+function UI.SetFeature(key, on)
+	R.db.features[key] = on and true or false
+	if key == "gear" and pages[PAGE_MEMBERS] and pages[PAGE_MEMBERS]:IsShown() then pages[PAGE_MEMBERS]:Refresh() end
+end
+
+-- Discord verification (Verify.lua): below the ticks, for the guild master and rank 1 of each
+-- guild one tick for their guild, and for Riket's admin one for every guild. It is off until
+-- one of them turns it on, and turning it on asks first.
+UI.CHECK_MARK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t"
+
+function UI.VerifyWarning(g)
+	local lines = {
+		"Everyone in " .. g .. " is then asked to prove their Discord name with a code from Riket's Discord bot.",
+		"A verified player's Discord name and Discord ID are shared with everyone who has Riket.",
+		"Only the guild master, rank 1 and Riket's admin can turn it on or off.",
+	}
+	if not ns.Verify.KEY then lines[#lines + 1] = "Riket's Discord bot isn't running yet: nobody can get a code until it is." end
+	return lines
+end
+
+function UI.BuildLeaderFeatures(p, y)
+	local V = ns.Verify
+	local base = 46 + 44 * #UI.FEATURES
+	local sep = p:CreateTexture(nil, "ARTWORK")
+	sep:SetColorTexture(0.55, 0.45, 0.25, 0.6)
+	sep:SetSize(300, 1)
+	sep:SetPoint("TOPLEFT", 14, y - 2)
+	local head = Text(p, "GameFontNormalSmall")
+	head:SetPoint("TOPLEFT", 14, y - 10)
+	head:SetText("|cffff8040For guild leaders|r")
+	p.leaderSep, p.leaderHead, p.leaderRows = sep, head, {}
+
+	-- Asked before it goes on: the warning again, and two buttons.
+	local ask = CreateFrame("Frame", nil, p, HasTemplate("BackdropTemplate") and "BackdropTemplate" or nil)
+	ask:SetSize(330, 150)
+	ask:SetPoint("TOPRIGHT", p, "BOTTOMRIGHT", 0, -2)
+	ask:EnableMouse(true)
+	if ask.SetBackdrop then
+		ask:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		ask:SetBackdropColor(0.2, 0.03, 0.03, 0.97)
+	end
+	ask.text = Text(ask, "GameFontHighlightSmall")
+	ask.text:SetPoint("TOPLEFT", 14, -12)
+	ask.text:SetWidth(302)
+	ask.text:SetWordWrap(true)
+	ask.yes = Button(ask, "Turn on", 110)
+	ask.yes:SetPoint("BOTTOMLEFT", 14, 12)
+	ask.no = Button(ask, CANCEL or "Cancel", 110)
+	ask.no:SetPoint("BOTTOMRIGHT", -14, 12)
+	ask.yes:SetScript("OnClick", function()
+		if ask.guild then V.Set(ask.guild, true) end
+		ask:Hide()
+		p:UpdateLeaders()
+	end)
+	ask.no:SetScript("OnClick", function() ask:Hide() end)
+	ask:Hide()
+	p.ask = ask
+
+	local function Row(i)
+		local c = p.leaderRows[i]
+		if c then return c end
+		c = Check(p, "", false, function(on)
+			if not c.guild then return end
+			if on then   -- not yet: first the warning
+				c:SetChecked(false)
+				ask.guild = c.guild
+				ask.text:SetText("|cffff4040Warning|r\nTurn on Discord verification for " .. c.guild .. "?\n\n"
+					.. table.concat(UI.VerifyWarning(c.guild), "\n"))
+				ask:Show()
+			else
+				V.Set(c.guild, false)
+				ask:Hide()
+			end
+		end)
+		c:SetScript("OnEnter", function(self)
+			if not self.guild then return end
+			local lines = UI.VerifyWarning(self.guild)
+			lines[1] = "|cffff4040Warning:|r " .. lines[1]
+			table.insert(lines, 1, V.IsOn(self.guild) and "On." or "Off.")
+			Tip(self, "Discord verification", lines, nil, "ANCHOR_RIGHT")
+		end)
+		c:SetScript("OnLeave", HideTip)
+		p.leaderRows[i] = c
+		return c
+	end
+
+	function p:UpdateLeaders()
+		local guilds, me = {}, R.MyGuild()
+		if V.IsAdmin(R.Me()) then
+			for _, g in ipairs(R.Guilds()) do guilds[#guilds + 1] = g end
+		elseif me and V.ICanLead(me) then
+			guilds[1] = me
+		end
+		sep:SetShown(#guilds > 0)
+		head:SetShown(#guilds > 0)
+		for i, g in ipairs(guilds) do
+			local c = Row(i)
+			c.guild = g
+			c.label:SetText("Discord verification for " .. g)
+			c:SetHitRectInsets(0, -((R.Plain(c.label:GetStringWidth()) or 0) + 4), 0, 0)
+			c:SetChecked(V.IsOn(g))
+			c:ClearAllPoints()
+			c:SetPoint("TOPLEFT", 10, y - 26 - (i - 1) * 26)
+			c:Show()
+		end
+		for i = #guilds + 1, #self.leaderRows do self.leaderRows[i]:Hide() self.leaderRows[i].guild = nil end
+		self:SetHeight(base + (#guilds > 0 and (30 + 26 * #guilds) or 0))
+		self.leaders = guilds
+	end
+	p:HookScript("OnHide", function() ask:Hide() end)
+end
+
+function UI.BuildFeatures()
+	local b = Button(frame, "Special features", 140)
+	b:SetHeight(22)
+	b:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -212, -31)
+	local p = CreateFrame("Frame", nil, frame, HasTemplate("BackdropTemplate") and "BackdropTemplate" or nil)
+	p:SetSize(330, 46 + 44 * #UI.FEATURES)
+	p:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -4)
+	p:SetFrameLevel((R.Plain(frame:GetFrameLevel()) or 0) + 20)
+	p:EnableMouse(true)   -- (clicks on it don't fall through to the list under it)
+	if p.SetBackdrop then
+		p:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		p:SetBackdropColor(0.05, 0.05, 0.05, 0.95)
+	else
+		local bg = p:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints()
+		bg:SetColorTexture(0.05, 0.05, 0.05, 0.95)
+	end
+	local title = Text(p, "GameFontNormal")
+	title:SetPoint("TOPLEFT", 14, -12)
+	title:SetText("Special features")
+	p.checks = {}
+	for i, f in ipairs(UI.FEATURES) do
+		local c = Check(p, f.label, UI.Feature(f.key), function(on) UI.SetFeature(f.key, on) end)
+		c:SetPoint("TOPLEFT", 10, -34 - (i - 1) * 44)
+		local d = Text(p, "GameFontDisableSmall")
+		d:SetPoint("TOPLEFT", c.label, "BOTTOMLEFT", 0, -2)
+		d:SetWidth(280)
+		d:SetWordWrap(true)
+		d:SetText(f.tip)
+		c.key = f.key
+		p.checks[f.key] = c
+	end
+	UI.BuildLeaderFeatures(p, -34 - #UI.FEATURES * 44)
+	p:Hide()
+	b:SetScript("OnClick", function()
+		Sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
+		if p:IsShown() then p:Hide() return end
+		for key, c in pairs(p.checks) do c:SetChecked(UI.Feature(key)) end
+		p:UpdateLeaders()
+		p:Show()
+	end)
+	b:SetScript("OnEnter", function(self)
+		Tip(self, "Special features", { "Extra features, each off until you tick it." }, { "Click to choose" }, "ANCHOR_TOP")
+	end)
+	b:SetScript("OnLeave", HideTip)
+	frame:HookScript("OnHide", function() p:Hide() end)
+	UI.featuresButton, UI.featuresPanel = b, p
 end
 
 ---------------------------------------------------------------------------
@@ -1167,7 +1522,7 @@ local function Build(panel)
 	-- the strip under the title bar: who is online, and each page's controls on the right
 	frame.status = Text(frame, "GameFontHighlightSmall")
 	frame.status:SetPoint("TOPLEFT", 66, -31)
-	frame.status:SetPoint("RIGHT", frame, "RIGHT", -200, 0)
+	frame.status:SetPoint("RIGHT", frame, "RIGHT", -360, 0)   -- (left of Special features)
 	frame.status:SetHeight(26)
 	frame.status:SetJustifyV("TOP")
 	frame.status:SetWordWrap(true)
@@ -1188,6 +1543,7 @@ local function Build(panel)
 		pages[i] = page
 	end
 	UI.pages, UI.frame = pages, frame
+	UI.BuildFeatures()
 	frame:SetScript("OnShow", function() UI.Refresh() end)
 	ns.Promote.Attach(pages[PAGE_MEMBERS], frame)
 end
@@ -1545,6 +1901,15 @@ function J.Open(i)
 	return J.Show(i)
 end
 
+-- The "J opens Riket" special feature: the guild window, as it opens, shows Riket's page (the
+-- last one used, Members at first) in place of Blizzard's guild chat. Only Riket's own tabs and
+-- marks change, as when its tab is clicked; the key binding is the game's as before.
+function J.OpenOnRiket()
+	if not UI.Feature("jOpensRiket") or (frame and frame:IsShown()) then return end
+	local host = Host()
+	if IsTable(host) and host:IsShown() then J.Show(R.db.tab or PAGE_MEMBERS) end
+end
+
 function J.Close()
 	local host = Host()
 	if IsTable(host) and host:IsShown() and ToggleGuildFrame then pcall(ToggleGuildFrame) end
@@ -1568,7 +1933,10 @@ function J.Attach()
 	host:HookScript("OnShow", function()
 		Safe("place its tabs", J.PlaceTabs)
 		Safe("merge the guild chat", CO.Update)
-		C_Timer.After(0, function() Safe("place its tabs", J.PlaceTabs) end)   -- once the tabs have their places
+		C_Timer.After(0, function()   -- once the tabs have their places (and the window its mode)
+			Safe("place its tabs", J.PlaceTabs)
+			Safe("open on Riket", J.OpenOnRiket)
+		end)
 	end)
 	for _, method in ipairs({ "SetDisplayMode", "SelectClub", "SelectStream" }) do
 		if type(host[method]) == "function" then
@@ -1801,7 +2169,7 @@ R.OnChange(function(what, e)
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
 	if not frame or not frame:IsShown() then return end
-	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" then
+	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" or what == "gear" or what == "verify" then
 		UI.Refresh()
 	end
 end)

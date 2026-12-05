@@ -15,4 +15,5 @@ Chat.lua
 Members.lua
 Promote.lua
 Professions.lua
+Verify.lua
 UI.lua
