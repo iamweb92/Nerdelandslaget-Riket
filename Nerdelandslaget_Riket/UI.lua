@@ -892,6 +892,7 @@ end
 ---------------------------------------------------------------------------
 
 local PROF_SPEC = { { "Profession", 0.20 }, { "Name", 0.25 }, { "Guild", 0.21 }, { "Skill", 0.10 }, { "Link", 0.24 } }
+local FIND_SPEC = { { "Recipe", 0.34 }, { "Name", 0.23 }, { "Guild", 0.21 }, { "Profession", 0.22 } }
 
 -- Text into the chat box that is open (a link, a question).
 local function InsertChat(text)
@@ -930,8 +931,11 @@ local function RecipeTip(row)
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	local ok = type(GameTooltip.SetSpellByID) == "function" and pcall(GameTooltip.SetSpellByID, GameTooltip, r.id)
 	if not ok then GameTooltip:SetText(r.name, 1, 1, 1) end
-	if not r.me then GameTooltip:AddLine("Click to ask " .. First(r.crafter) .. " to make it", 0.1, 1, 0.1, true) end
+	if r.prof then GameTooltip:AddLine(r.crafter .. ", " .. r.prof.profession .. " " .. Skill(r.prof), 1, 1, 1, true) end   -- (a search's row)
+	if r.offline then GameTooltip:AddLine(First(r.crafter) .. " is offline", 0.6, 0.6, 0.6, true)
+	elseif not r.me then GameTooltip:AddLine("Click to ask " .. First(r.crafter) .. " to make it", 0.1, 1, 0.1, true) end
 	GameTooltip:AddLine("Shift-click to put it in chat", 0.1, 1, 0.1, true)
+	if r.prof then GameTooltip:AddLine("Right-click for more", 0.1, 1, 0.1, true) end
 	GameTooltip:Show()
 end
 
@@ -971,8 +975,15 @@ local function BuildProfessions(page, width)
 		end)
 	end
 
-	Headers(lv, cols)
-	local list = List(lv, 20, function(row)
+	local normal = CreateFrame("Frame", nil, lv)   -- everyone's professions
+	normal:SetAllPoints()
+	local found = CreateFrame("Frame", nil, lv)    -- or, while searching, the recipes that match
+	found:SetAllPoints()
+	found:Hide()
+	page.normal, page.found = normal, found
+
+	Headers(normal, cols)
+	local list = List(normal, 20, function(row)
 		row.prof = Cell(row, cols[1], "GameFontNormalSmall")
 		row.name = Cell(row, cols[2])
 		row.guild = Cell(row, cols[3])
@@ -1042,8 +1053,84 @@ local function BuildProfessions(page, width)
 	offline:SetPoint("LEFT", ask, "RIGHT", 12, 0)
 	page.offline = offline
 
+	-- The recipe search: who can make it, in every nerd guild.
+	local search = Input(lv)
+	search:SetSize(170, 20)
+	search:SetPoint("LEFT", offline.label, "RIGHT", 16 + (search.pad or 0), -1)
+	search.hint = Text(search, "GameFontDisableSmall")
+	search.hint:SetPoint("LEFT", 6 - (search.pad or 0), 0)
+	search.hint:SetText("Search recipes")
+	search:SetScript("OnTextChanged", function(self)
+		self.hint:SetShown((self:GetText() or "") == "")
+		page:FillList()
+	end)
+	search:SetScript("OnEscapePressed", function(self) self:SetText("") self:ClearFocus() end)
+	search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	search:SetScript("OnEnter", function(self)
+		Tip(self, "Search recipes", { "Who can make it, in every nerd guild, offline players too.",
+			"Recipes show once their crafter has opened the profession window with Riket." }, nil, "ANCHOR_TOP")
+	end)
+	search:SetScript("OnLeave", HideTip)
+	page.search = search
+
+	local fcols = Columns(FIND_SPEC, width)
+	Headers(found, fcols)
+	local hits = List(found, 20, function(row)
+		row.icon = row:CreateTexture(nil, "ARTWORK")
+		row.icon:SetSize(16, 16)
+		row.icon:SetPoint("LEFT", fcols[1][2] + 6, 0)
+		row.recipe = Text(row, "GameFontNormalSmall")
+		row.recipe:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
+		row.recipe:SetWidth(fcols[1][3] - 34)
+		row.name = Cell(row, fcols[2])
+		row.guild = Cell(row, fcols[3])
+		row.prof = Cell(row, fcols[4])
+		row:SetScript("OnClick", function(self, button)
+			local r = self.item
+			if not r then return end
+			if button == "RightButton" then ProfMenu(self, r.prof) return end
+			local shift = IsModifiedClick and IsModifiedClick("CHATLINK")
+			if r.offline and not shift then R.Print(r.crafter .. " is offline.") return end
+			UI.RecipeClicked(r)
+		end)
+		row:SetScript("OnEnter", RecipeTip)
+		row:SetScript("OnLeave", HideTip)
+	end, function(row, r)
+		row:SetAlpha(r.offline and 0.55 or 1)
+		row.icon:SetTexture(P.RecipeIcon(r.id) or "Interface\\Icons\\INV_Misc_QuestionMark")
+		row.recipe:SetText(r.name)
+		row.name:SetText(R.ClassName(r.crafter, r.class) .. (r.me and (" " .. GREY .. "(you)|r") or (r.offline and (" " .. GREY .. "(offline)|r") or "")))
+		row.guild:SetText(GuildTag(r.guild))
+		row.prof:SetText(r.prof.profession .. " " .. GREY .. Skill(r.prof) .. "|r")
+	end, "")
+	hits:SetPoint("TOPLEFT", 0, -26)
+	hits:SetPoint("BOTTOMRIGHT")
+	page.hits = hits
+
+	local function FillHits(q)
+		local items = P.FindRecipes(q, R.db.profFilter or 0)
+		for _, r in ipairs(items) do
+			r.online = r.me or M.IsOnline(r.crafter)
+			r.offline = not r.online
+		end
+		table.sort(items, function(a, b)
+			if a.name ~= b.name then return a.name < b.name end
+			if a.online ~= b.online then return a.online end   -- online first
+			if a.prof.rank ~= b.prof.rank then return a.prof.rank > b.prof.rank end
+			return a.crafter < b.crafter
+		end)
+		hits.empty:SetText("Nobody has a recipe with \"" .. strtrim(search:GetText()) .. "\" that Riket has heard of" ..
+			((R.db.profFilter or 0) ~= 0 and (" in " .. P.Name(R.db.profFilter)) or "") ..
+			". Recipes show once their crafter has opened the profession window with Riket.")
+		hits:SetItems(items)
+	end
+
 	-- online players only, unless asked; everyone's own professions always
 	function page:FillList()
+		local q = R.Fold(strtrim(search:GetText() or ""))
+		normal:SetShown(q == "")
+		found:SetShown(q ~= "")
+		if q ~= "" then FillHits(q) return end
 		local items, hidden = {}, 0
 		for _, item in ipairs(P.Rows(R.db.profFilter or 0)) do
 			item.online = item.me or M.IsOnline(item.name)
@@ -1171,6 +1258,7 @@ local function BuildProfessions(page, width)
 	end
 
 	R.OnChange(function(what, name, id)
+		if what == "recipes" and lv:IsShown() and found:IsShown() and page:IsVisible() then page:FillList() return end   -- new recipes for the search
 		if what ~= "recipes" or not rv:IsShown() then return end
 		local item = view.item
 		if item and item.name == name and item.id == id then

@@ -34,6 +34,9 @@ P.LINES = {
 }
 local ENGLISH = {}
 for _, l in ipairs(P.LINES) do ENGLISH[l[1]] = l[2] end
+-- Windows that aren't skill lines we read, but come from a profession window, named all the same
+-- (the game gives no name for them, so they showed as "#40").
+ENGLISH[40] = "Poisons"
 
 local function SkillInfo(id)
 	local S = C_SkillInfo
@@ -126,15 +129,44 @@ local function Try(fn, ...)
 	return nil
 end
 
+local recipeNames, folded = {}, {}   -- [recipe] = its name, and in lower case for the search
 function P.RecipeName(id)
+	if recipeNames[id] then return recipeNames[id] end
 	local n = Try(C_Spell and C_Spell.GetSpellName, id)
 	if type(n) ~= "string" or n == "" then n = Try(GetSpellInfo, id) end
 	if type(n) ~= "string" or n == "" then
 		local info = Try(C_TradeSkillUI and C_TradeSkillUI.GetRecipeInfo, id)
 		n = type(info) == "table" and Plain(info.name) or nil
 	end
-	if type(n) ~= "string" or n == "" then return nil end
+	if type(n) ~= "string" or n == "" then return nil end   -- (not kept: the game may know it later)
+	recipeNames[id], folded[id] = n, R.Fold(n)
 	return n
+end
+
+-- Everyone's recipes whose name holds q (already folded, see R.Fold), in one profession or in
+-- all (0), offline players' too: { id (the recipe's), name, crafter, guild, class, me, prof
+-- (the profession's row, as P.Rows gives it) }, in no order.
+function P.FindRecipes(q, filter)
+	local out = {}
+	if type(q) ~= "string" or q == "" or not R.db then return out end
+	local rows = {}
+	for _, row in ipairs(P.Rows(filter or 0)) do rows[row.name .. ":" .. row.id] = row end
+	for who, byProf in pairs(R.db.recipes) do
+		if type(byProf) == "table" then
+			for id, rec in pairs(byProf) do
+				local row = rows[who .. ":" .. tostring(id)]
+				if row and type(rec) == "table" then
+					for _, rid in ipairs(P.Decode(rec.s) or {}) do
+						local name = P.RecipeName(rid)
+						if name and folded[rid]:find(q, 1, true) then
+							out[#out + 1] = { id = rid, name = name, crafter = who, guild = row.guild, class = row.class, me = row.me, prof = row }
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
 end
 
 function P.RecipeIcon(id)

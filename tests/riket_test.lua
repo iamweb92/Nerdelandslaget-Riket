@@ -955,6 +955,54 @@ ok(not Cc.R.db.profOffline and not emoShown, "and unticking hides them again")
 Cc.R.db.crafters["Old Smith"], Cc.R.peers["Old Smith"] = nil, nil
 pp:Refresh()
 
+-- The rogues' poisons window has a name, not "#40"; and the recipe search finds who can make what.
+do
+	local getInfo = Cc.env.C_SkillInfo.GetSkillLineInfoByID
+	Cc.env.C_SkillInfo.GetSkillLineInfoByID = function(id) if id == 40 then return { name = "" } end return getInfo(id) end
+	ok(Pc.Name(40) == "Poisons", "skill line 40 is called Poisons, not #40: " .. tostring(Pc.Name(40)))
+	Cc.env.C_SkillInfo.GetSkillLineInfoByID = getInfo
+
+	RECIPE_NAMES[10001] = "Elixir of Thing 01"   -- one of Cato's own
+	local s = pp.search
+	local function Find(q)
+		s.text = q
+		s.scripts.OnTextChanged(s)
+		return pp.hits.items
+	end
+	local hits = Find("THING 01")
+	ok(pp.found.shown and not pp.normal.shown and s.hint.shown == false, "a recipe search shows its results in place of the list")
+	ok(#hits == 3 and hits[1].name == "Bronze Thing 01" and hits[1].crafter == "Aria Ashfall" and hits[2].crafter == "Emo Lock" and hits[2].offline
+		and hits[3].name == "Elixir of Thing 01" and hits[3].me, "it finds everyone who can make it, whatever the case, A to Z, online first (" .. #hits .. ")")
+	local aria, emo = RowOf(pp.hits, function(it) return it.crafter == "Aria Ashfall" end), RowOf(pp.hits, function(it) return it.crafter == "Emo Lock" end)
+	ok(aria.recipe.text == "Bronze Thing 01" and aria.prof.text:find("Blacksmithing 250/300", 1, true) and aria.guild.text:find("Nerdelandslaget", 1, true),
+		"a row: the recipe, who, their guild, their profession and skill")
+	ok(emo.alpha == 0.55 and emo.name.text:find("(offline)", 1, true), "offline crafters show too, greyed")
+	Cc.tellTo, Cc.inserted = nil, nil
+	aria.scripts.OnClick(aria, "LeftButton")
+	ok(Cc.tellTo == "Aria Ashfall" and Cc.inserted and Cc.inserted:find("Can you make", 1, true) and Cc.inserted:find("Bronze Thing 01", 1, true), "a click asks the crafter to make it")
+	Cc.tellTo = nil
+	emo.scripts.OnClick(emo, "LeftButton")
+	ok(Cc.tellTo == nil and has(Cc.prints, "Emo Lock is offline."), "a click on someone offline says so, and whispers nobody")
+	Cc.shift = true
+	emo.scripts.OnClick(emo, "LeftButton")
+	Cc.shift = false
+	ok(Cc.inserted == "|cff71d5ff|Hspell:2667:0|h[Bronze Thing 01]|h|r", "shift-click puts the recipe in chat")
+	aria.scripts.OnEnter(aria)
+	ok(has(Cc.env.GameTooltip.tlines, "Click to ask Aria to make it") and has(Cc.env.GameTooltip.tlines, "Right-click for more"), "its tooltip says what the clicks do")
+	aria.scripts.OnClick(aria, "RightButton")
+	local m = Cc.menus[#Cc.menus]
+	ok(m.items[1].title == "Aria Ashfall" and m.items[2].text == "Show recipes", "right-click: their recipes and a whisper")
+	Cc.R.db.profFilter = 171
+	hits = Find("thing 01")
+	ok(#hits == 1 and hits[1].me, "the profession filter holds for the search too")
+	Cc.R.db.profFilter = 0
+	hits = Find("nothing like this")
+	ok(#hits == 0 and pp.hits.empty.text:find("nothing like this", 1, true), "it says when nobody has it")
+	Find("")
+	ok(pp.normal.shown and not pp.found.shown and #pp.list.items > 0 and s.hint.shown == true, "an empty search gives the list back")
+	RECIPE_NAMES[10001] = nil
+end
+
 -- Discord, for a player whose rank can't edit notes.
 tD.scripts.OnClick(tD)
 local dpc = Cc.ns.UI.pages[3]
