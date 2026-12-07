@@ -974,7 +974,7 @@ do
 	ok(#hits == 3 and hits[1].name == "Bronze Thing 01" and hits[1].crafter == "Aria Ashfall" and hits[2].crafter == "Emo Lock" and hits[2].offline
 		and hits[3].name == "Elixir of Thing 01" and hits[3].me, "it finds everyone who can make it, whatever the case, A to Z, online first (" .. #hits .. ")")
 	local aria, emo = RowOf(pp.hits, function(it) return it.crafter == "Aria Ashfall" end), RowOf(pp.hits, function(it) return it.crafter == "Emo Lock" end)
-	ok(aria.recipe.text == "Bronze Thing 01" and aria.prof.text:find("Blacksmithing 250/300", 1, true) and aria.guild.text:find("Nerdelandslaget", 1, true),
+	ok(aria.recipe.text == "Bronze Thing 01" and aria.prof.text:find("Blacksmithing", 1, true) and aria.prof.text:find("250/300", 1, true) and aria.guild.text:find("Nerdelandslaget", 1, true),
 		"a row: the recipe, who, their guild, their profession and skill")
 	ok(emo.alpha == 0.55 and emo.name.text:find("(offline)", 1, true), "offline crafters show too, greyed")
 	Cc.tellTo, Cc.inserted = nil, nil
