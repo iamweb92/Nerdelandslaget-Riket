@@ -1067,7 +1067,7 @@ local function BuildProfessions(page, width)
 	search:SetScript("OnEscapePressed", function(self) self:SetText("") self:ClearFocus() end)
 	search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	search:SetScript("OnEnter", function(self)
-		Tip(self, "Search recipes", { "Who can make it, in every nerd guild, offline players too.",
+		Tip(self, "Search recipes", { "Who online can make it, in every nerd guild. Tick \"Show offline players\" for the rest.",
 			"Recipes show once their crafter has opened the profession window with Riket." }, nil, "ANCHOR_TOP")
 	end)
 	search:SetScript("OnLeave", HideTip)
@@ -1108,10 +1108,11 @@ local function BuildProfessions(page, width)
 	page.hits = hits
 
 	local function FillHits(q)
-		local items = P.FindRecipes(q, R.db.profFilter or 0)
-		for _, r in ipairs(items) do
+		local items, hidden = {}, 0   -- online players only, unless "Show offline players" is ticked
+		for _, r in ipairs(P.FindRecipes(q, R.db.profFilter or 0)) do
 			r.online = r.me or M.IsOnline(r.crafter)
 			r.offline = not r.online
+			if r.online or R.db.profOffline then items[#items + 1] = r else hidden = hidden + 1 end
 		end
 		table.sort(items, function(a, b)
 			if a.name ~= b.name then return a.name < b.name end
@@ -1119,9 +1120,14 @@ local function BuildProfessions(page, width)
 			if a.prof.rank ~= b.prof.rank then return a.prof.rank > b.prof.rank end
 			return a.crafter < b.crafter
 		end)
-		hits.empty:SetText("Nobody has a recipe with \"" .. strtrim(search:GetText()) .. "\" that Riket has heard of" ..
-			((R.db.profFilter or 0) ~= 0 and (" in " .. P.Name(R.db.profFilter)) or "") ..
-			". Recipes show once their crafter has opened the profession window with Riket.")
+		local what = "\"" .. strtrim(search:GetText()) .. "\""
+		if hidden > 0 then
+			hits.empty:SetText("Nobody online has a recipe with " .. what .. ". Tick \"Show offline players\" to see who else can make it.")
+		else
+			hits.empty:SetText("Nobody has a recipe with " .. what .. " that Riket has heard of" ..
+				((R.db.profFilter or 0) ~= 0 and (" in " .. P.Name(R.db.profFilter)) or "") ..
+				". Recipes show once their crafter has opened the profession window with Riket.")
+		end
 		hits:SetItems(items)
 	end
 

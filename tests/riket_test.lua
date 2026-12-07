@@ -971,6 +971,19 @@ do
 	end
 	local hits = Find("THING 01")
 	ok(pp.found.shown and not pp.normal.shown and s.hint.shown == false, "a recipe search shows its results in place of the list")
+	ok(not Cc.R.db.profOffline and #hits == 2 and hits[1].crafter == "Aria Ashfall" and hits[2].me, "it finds who online can make it, whatever the case, not who is offline (" .. #hits .. ")")
+	local emoRec = Cc.R.db.recipes["Emo Lock"][197]
+	local emoS = emoRec.s
+	emoRec.s = (Pc.Encode({ 2660, 2667, 2674, 2660 + 45 * 7 }))   -- Bronze Thing 45: only Emo, who is offline, has it
+	hits = Find("thing 45")
+	ok(#hits == 0 and pp.hits.empty.text:find("Nobody online", 1, true) and pp.hits.empty.text:find("Show offline players", 1, true),
+		"only someone offline has it: it says so, and how to see them: " .. tostring(pp.hits.empty.text))
+	pp.offline.checked = true
+	pp.offline.scripts.OnClick(pp.offline)
+	hits = pp.hits.items
+	ok(#hits == 1 and hits[1].crafter == "Emo Lock" and hits[1].offline, "\"Show offline players\" shows them in the search too")
+	emoRec.s = emoS
+	hits = Find("THING 01")
 	ok(#hits == 3 and hits[1].name == "Bronze Thing 01" and hits[1].crafter == "Aria Ashfall" and hits[2].crafter == "Emo Lock" and hits[2].offline
 		and hits[3].name == "Elixir of Thing 01" and hits[3].me, "it finds everyone who can make it, whatever the case, A to Z, online first (" .. #hits .. ")")
 	local aria, emo = RowOf(pp.hits, function(it) return it.crafter == "Aria Ashfall" end), RowOf(pp.hits, function(it) return it.crafter == "Emo Lock" end)
@@ -998,6 +1011,8 @@ do
 	Cc.R.db.profFilter = 0
 	hits = Find("nothing like this")
 	ok(#hits == 0 and pp.hits.empty.text:find("nothing like this", 1, true), "it says when nobody has it")
+	pp.offline.checked = false
+	pp.offline.scripts.OnClick(pp.offline)
 	Find("")
 	ok(pp.normal.shown and not pp.found.shown and #pp.list.items > 0 and s.hint.shown == true, "an empty search gives the list back")
 	RECIPE_NAMES[10001] = nil
