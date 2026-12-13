@@ -8,7 +8,25 @@ local FILES = { "Core.lua", "Chat.lua", "Members.lua", "Promote.lua", "Professio
 
 local now = 1795000000
 local timers = {}
-local function Schedule(t, fn, every) timers[#timers + 1] = { at = t, fn = fn, every = every } end
+
+-- Garbage and time, by whoever spent them: each client's event handlers and timers are charged
+-- with what they allocate (the clients share one Lua, so collectgarbage alone can't tell them
+-- apart). Meter.on while measuring, with the garbage collector stopped.
+local Meter = { on = false, last = 0, clock = 0, kb = {}, cpu = {} }
+function Meter.Charge(who)   -- who runs from now on; returns who ran until now
+	if Meter.on then
+		local n, c = collectgarbage("count"), os.clock()
+		local was = Meter.cur or "harness"
+		Meter.kb[was] = (Meter.kb[was] or 0) + (n - Meter.last)
+		Meter.cpu[was] = (Meter.cpu[was] or 0) + (c - Meter.clock)
+		Meter.last, Meter.clock = n, c
+	end
+	local prev = Meter.cur
+	Meter.cur = who
+	return prev
+end
+
+local function Schedule(t, fn, every, owner) timers[#timers + 1] = { at = t, fn = fn, every = every, owner = owner } end
 local function Advance(seconds)
 	local stop = now + seconds
 	while true do
@@ -17,71 +35,85 @@ local function Advance(seconds)
 		if not t or t.at > stop then break end
 		table.remove(timers, 1)
 		now = t.at
+		local prev = Meter.Charge(t.owner)
 		t.fn()
-		if t.every then Schedule(now + t.every, t.fn, t.every) end
+		Meter.Charge(prev)
+		if t.every then Schedule(now + t.every, t.fn, t.every, t.owner) end
 	end
 	now = stop
 end
 
 
--- A frame stand-in: every method exists; Get* answer a harmless value.
-local function Stub(name)
-	local f = { scripts = {}, events = {}, name = name }
-	return setmetatable(f, { __index = function(t, k)
-		if k == "SetScript" then return function(self, kind, fn) self.scripts[kind] = fn end end
-		if k == "GetScript" then return function(self, kind) return self.scripts[kind] end end
-		if k == "HookScript" then return function(self, kind, fn)
-			local old = self.scripts[kind]
-			self.scripts[kind] = old and function(...) old(...) fn(...) end or fn
-		end end
-		if k == "RegisterEvent" then return function(self, e) self.events[e] = true end end
-		if k == "IsShown" or k == "IsVisible" then return function(self) return self.shown ~= false end end
-		if k == "Show" then return function(self) self.shown = true if self.scripts.OnShow then self.scripts.OnShow(self) end end end
-		if k == "Hide" then return function(self) self.shown = false if self.scripts.OnHide then self.scripts.OnHide(self) end end end
-		if k == "SetShown" then return function(self, v) self.shown = v and true or false end end
-		if k == "GetText" then return function(self) return self.text or "" end end
-		if k == "SetText" then return function(self, v) self.text = v end end
-		if k == "AddMessage" then return function(self, line, ...)
-			local l = rawget(self, "lines") or {} rawset(self, "lines", l) table.insert(l, line)
-			local m = rawget(self, "meta") or {} rawset(self, "meta", m) table.insert(m, { line, ... })
-		end end
-		if k == "ContainsMessageGroup" then return function(self, group)   -- the game's: pairs, as the list can have holes
-			for _, t in pairs(rawget(self, "messageTypeList") or {}) do if t == group then return true end end
-			return false
-		end end
-		if k == "Clear" then return function(self) rawset(self, "lines", {}) end end
-		if k == "SetAlpha" then return function(self, a) self.alpha = a end end
-		if k == "SetFrameStrata" then return function(self, v) self.strata = v end end
-		if k == "SetPoint" then return function(self, ...) local p = rawget(self, "points") or {} rawset(self, "points", p) p[#p + 1] = { ... } end end
-		if k == "ClearAllPoints" then return function(self) rawset(self, "points", {}) end end
-		if k == "SetEnabled" then return function(self, v) self.enabled = v and true or false end end
-		if k == "GetPoint" then return function() return "CENTER", nil, "CENTER", 0, 0 end end
-		if k == "GetMinMaxValues" then return function() return 0, 0 end end
-		if k == "GetHeight" then return function() return 400 end end
-		if k == "GetWidth" then return function() return 700 end end
-		if k == "GetCenter" then return function() return 100, 100 end end
-		if k == "GetChecked" then return function(self) return self.checked == true end end
-		if k == "SetAttribute" then return function(self, a, v) local t = rawget(self, "attrs") or {} rawset(self, "attrs", t) t[a] = v end end
-		if k == "GetAttribute" then return function(self, a) return (rawget(self, "attrs") or {})[a] end end
-		if k == "SetChecked" then return function(self, v) self.checked = v and true or false end end
-		if k == "SetNormalTexture" then return function(self, v) self.normalTexture = v end end
-		if k == "CreateTexture" then return function(self, n, layer)
-			local tx = Stub(n) tx.layer = layer
-			local l = rawget(self, "textures") or {} rawset(self, "textures", l) l[#l + 1] = tx
-			return tx
-		end end
-		if k == "SetTexture" then return function(self, v) self.file = v end end
-		if k == "GetTexture" then return function(self) return self.file end end
-		if k == "SetTexCoord" then return function(self, ...) self.coords = { ... } end end
-		if k == "SetSize" then return function(self, w, h) self.size = { w, h } end end
-		if k == "GetDrawLayer" then return function(self) return self.layer end end
-		if k == "HasFocus" then return function() return false end end
-		if k == "GetTop" or k == "GetBottom" then return function() return nil end end
-		if type(k) == "string" and k:match("^Get") then return function() return 0 end end
-		if type(k) == "string" and k:match("^Create") then return function() return Stub() end end
-		if type(k) == "string" and k:match("^%u") then return function() end end
-		return nil
-	end })
+-- A frame stand-in: every method exists; Get* answer a harmless value. The methods are made
+-- once (one made at every call would be garbage the game never makes, and the garbage test
+-- below would count it).
+local Stub
+local STUB = {
+	SetScript = function(self, kind, fn) self.scripts[kind] = fn end,
+	GetScript = function(self, kind) return self.scripts[kind] end,
+	HookScript = function(self, kind, fn)
+		local old = self.scripts[kind]
+		self.scripts[kind] = old and function(...) old(...) fn(...) end or fn
+	end,
+	RegisterEvent = function(self, e) self.events[e] = true end,
+	IsShown = function(self) return self.shown ~= false end,
+	IsVisible = function(self) return self.shown ~= false end,
+	Show = function(self) self.shown = true if self.scripts.OnShow then self.scripts.OnShow(self) end end,
+	Hide = function(self) self.shown = false if self.scripts.OnHide then self.scripts.OnHide(self) end end,
+	SetShown = function(self, v) self.shown = v and true or false end,
+	GetText = function(self) return self.text or "" end,
+	SetText = function(self, v) self.text = v end,
+	AddMessage = function(self, line, ...)
+		local l = rawget(self, "lines") or {} rawset(self, "lines", l) table.insert(l, line)
+		local m = rawget(self, "meta") or {} rawset(self, "meta", m) table.insert(m, { line, ... })
+	end,
+	ContainsMessageGroup = function(self, group)   -- the game's: pairs, as the list can have holes
+		for _, t in pairs(rawget(self, "messageTypeList") or {}) do if t == group then return true end end
+		return false
+	end,
+	Clear = function(self) rawset(self, "lines", {}) end,
+	SetAlpha = function(self, a) self.alpha = a end,
+	SetFrameStrata = function(self, v) self.strata = v end,
+	SetPoint = function(self, ...) local p = rawget(self, "points") or {} rawset(self, "points", p) p[#p + 1] = { ... } end,
+	ClearAllPoints = function(self) rawset(self, "points", {}) end,
+	SetEnabled = function(self, v) self.enabled = v and true or false end,
+	GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end,
+	GetMinMaxValues = function() return 0, 0 end,
+	GetHeight = function() return 400 end,
+	GetWidth = function() return 700 end,
+	GetCenter = function() return 100, 100 end,
+	GetChecked = function(self) return self.checked == true end,
+	SetAttribute = function(self, a, v) local t = rawget(self, "attrs") or {} rawset(self, "attrs", t) t[a] = v end,
+	GetAttribute = function(self, a) return (rawget(self, "attrs") or {})[a] end,
+	SetChecked = function(self, v) self.checked = v and true or false end,
+	SetNormalTexture = function(self, v) self.normalTexture = v end,
+	CreateTexture = function(self, n, layer)
+		local tx = Stub(n) tx.layer = layer
+		local l = rawget(self, "textures") or {} rawset(self, "textures", l) l[#l + 1] = tx
+		return tx
+	end,
+	SetTexture = function(self, v) self.file = v end,
+	GetTexture = function(self) return self.file end,
+	SetTexCoord = function(self, ...) self.coords = { ... } end,
+	SetSize = function(self, w, h) self.size = { w, h } end,
+	GetDrawLayer = function(self) return self.layer end,
+	HasFocus = function() return false end,
+	GetTop = function() return nil end,
+	GetBottom = function() return nil end,
+}
+local function Zero() return 0 end
+local function Nothing() end
+local function NewStub() return Stub() end
+local STUB_META = { __index = function(t, k)
+	local m = STUB[k]
+	if m then return m end
+	if type(k) == "string" and k:match("^Get") then return Zero end
+	if type(k) == "string" and k:match("^Create") then return NewStub end
+	if type(k) == "string" and k:match("^%u") then return Nothing end
+	return nil
+end }
+Stub = function(name)
+	return setmetatable({ scripts = {}, events = {}, name = name }, STUB_META)
 end
 
 local clients, byName = {}, {}
@@ -115,8 +147,8 @@ local function Client(name, guild, opts)
 	c.prints = {}
 	env.print = function(...) c.printed = (c.printed or 0) + 1 c.prints[#c.prints + 1] = table.concat({ ... }, " ") end
 	env.C_Timer = {
-		After = function(s, fn) Schedule(now + s, fn) end,
-		NewTicker = function(s, fn) Schedule(now + s, fn, s) end,
+		After = function(s, fn) Schedule(now + s, fn, nil, c) end,
+		NewTicker = function(s, fn) Schedule(now + s, fn, s, c) end,
 	}
 	local KNOWN = { UIPanelButtonTemplate = true, UICheckButtonTemplate = true, InputBoxTemplate = true,
 		WowStyle1DropdownTemplate = true, WowScrollBoxList = true, MinimalScrollBar = true, WowTrimScrollBar = true,
@@ -149,10 +181,16 @@ local function Client(name, guild, opts)
 			f.rows = {}
 			f.SetDataProvider = function(self, dp)
 				self.dp = dp
+				c.dataProviders = (c.dataProviders or 0) + 1
 				for i, item in ipairs(dp.items) do
 					local row = self.rows[i] or Stub()
 					self.rows[i] = row
 					self.view.init(row, item)
+				end
+			end
+			f.ForEachFrame = function(self, fn)   -- (the game's: the rows shown, here every one)
+				for i, item in ipairs(self.dp and self.dp.items or {}) do
+					if fn(self.rows[i], item) then return end
 				end
 			end
 		elseif kind == "DropdownButton" then
@@ -391,9 +429,11 @@ local function Client(name, guild, opts)
 	env.IsModifiedClick = function(kind) return kind == "CHATLINK" and c.shift == true end
 	env.ChatEdit_InsertLink = function(link) c.inserted = link c.insertedAll = c.insertedAll or {} table.insert(c.insertedAll, link) return true end
 	function c.Fire(event, ...)
+		local prev = Meter.Charge(c)
 		for _, f in ipairs(c.frames) do
 			if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
 		end
+		Meter.Charge(prev)
 	end
 	-- other addons loaded first (opts.before = { { folder, addon name } }), as the game loads them
 	for _, other in ipairs(opts.before or {}) do
@@ -441,6 +481,87 @@ local function has(list, pat)
 end
 local function find(list, pat)
 	for i, l in ipairs(list or {}) do if type(l) == "string" and l:find(pat, 1, true) then return i end end
+end
+
+-- Garbage and time a minute for one client in a busy network: two guilds of 500 members, 300 of
+-- each online. The other guild's relay sends its lists as usual; 60 others with Riket say hello
+-- once a minute (with their gold and gear every fifth time); both guilds' chat has a line now and
+-- then; and the game updates the roster every 20 seconds, someone logging on or off at every
+-- other update. First with the guild window closed, then open on Members, offline players shown.
+-- BENCH=<minutes> runs only this and prints it; the test below runs it shorter.
+function Meter.Bench(minutes)
+	local RANK_NAMES = { "Officer", "Veteran", "Member", "Fersking" }
+	local function Roster(prefix, me)
+		local r = { { me, 60, "WARRIOR", true, 0, "Guild Master" } }
+		for i = 2, 500 do
+			local on = i <= 300
+			r[i] = { ("%s Number%03d"):format(prefix, i), 10 + i % 51, i % 2 == 0 and "MAGE" or "WARRIOR", on, 1 + i % 4,
+				RANK_NAMES[1 + i % 4], i % 3 == 0 and ("Alt of " .. prefix .. " " .. i) or nil, (not on) and (i % 28) or nil }
+		end
+		return r
+	end
+	local X = Client("Aaron Abel", "Nerdebenken", { roster = Roster("Benk", "Aaron Abel") })
+	local Y = Client("Abel Aas", "Nerdeklanen", { roster = Roster("Klan", "Abel Aas") })
+	local peers = {}
+	for i = 2, 31 do peers[#peers + 1] = { ("Benk Number%03d"):format(i), "Nerdebenken" } end
+	for i = 2, 31 do peers[#peers + 1] = { ("Klan Number%03d"):format(i), "Nerdeklanen" } end
+	local hellos, turns = 0, 0
+	Schedule(now + 1, function()   -- a hello a second: each of the 60 once a minute
+		hellos = hellos + 1
+		local k = hellos % #peers + 1
+		local p = peers[k]
+		local function Say(text) X.Fire("CHAT_MSG_ADDON", "NLRIKET1", text, "CHANNEL", p[1] .. "-Realm") end
+		Say("H;" .. p[2] .. ";1.12.0;" .. p[1]:gsub(" ", ""):lower())
+		if (math.floor(hellos / #peers) + k) % 5 == 0 then
+			Say("M;" .. p[2] .. ";" .. (1000000 + hellos))
+			Say("E;" .. p[2] .. ";" .. (50 + hellos % 20) .. ";" .. (400 + hellos % 300) .. ";3")
+		end
+	end, 1)
+	Schedule(now + 7, function() Y.env.C_ChatInfo.SendChatMessage("hei fra klanen " .. hellos, "GUILD") end, 20)
+	Schedule(now + 13, function() X.env.C_ChatInfo.SendChatMessage("hei fra benken " .. hellos, "GUILD") end, 30)
+	Schedule(now + 5, function()
+		turns = turns + 1
+		if turns % 2 == 0 then   -- someone logs on or off
+			local r = X.opts.roster[250 + (turns / 2) % 100]
+			r[4] = not r[4]
+			r[8] = (not r[4]) and 0 or nil
+		end
+		X.Fire("GUILD_ROSTER_UPDATE")
+	end, 20)
+	local draws = 0
+	local function Measure(mins)
+		Advance(30)
+		collectgarbage("collect") collectgarbage("stop")
+		Meter.kb, Meter.cpu, Meter.on, draws = {}, {}, true, 0
+		Meter.last, Meter.clock = collectgarbage("count"), os.clock()
+		for _ = 1, mins do
+			Advance(60)
+			Meter.Charge(Meter.cur)
+			collectgarbage("collect") collectgarbage("stop")
+			Meter.last, Meter.clock = collectgarbage("count"), os.clock()
+		end
+		Meter.on = false
+		collectgarbage("restart")
+		return (Meter.kb[X] or 0) / mins, (Meter.cpu[X] or 0) * 1000 / mins
+	end
+	local b = {}
+	b.closedKB, b.closedMS = Measure(minutes)
+	X.ns.UI.Open(1)
+	local mp = X.ns.UI.pages[1]
+	mp.offline.checked = true
+	mp.offline.scripts.OnClick(mp.offline)
+	local refresh = mp.Refresh
+	mp.Refresh = function(...) draws = draws + 1 return refresh(...) end
+	b.openKB, b.openMS = Measure(minutes)
+	b.draws, b.listed = draws / minutes, #mp.list.items
+	b.text = ("garbage a minute for one client, two guilds of 500 (300 online): window closed %d KB, %.1f ms of Lua;"
+		.. " open on Members (offline shown, %d listed) %d KB, %.1f ms, %.1f redraws"):format(b.closedKB, b.closedMS, b.listed,
+		b.openKB, b.openMS, b.draws)
+	return b
+end
+if os.getenv("BENCH") then
+	print(Meter.Bench(tonumber(os.getenv("BENCH")) or 10).text)
+	os.exit(0)
 end
 
 -- Two guilds: Aria and Bjorn in <Nerdelandslaget>, Cato in <Nerdelandslaget II>; Dina is in no
@@ -786,6 +907,76 @@ mp.offline.checked = false
 mp.offline.scripts.OnClick(mp.offline)
 ok(not Cc.R.db.memberOffline and #mp.list.items == 62, "unticking hides them again")
 
+-- Redrawing (1.12): what the others send is drawn at most every 2 seconds, and only where it
+-- shows. A redraw with nothing new keeps its tables; a roster update with nothing new is no change.
+do
+	local draws, chests = 0, 0
+	local refresh, chest = mp.Refresh, mp.RefreshChest
+	mp.Refresh = function(...) draws = draws + 1 return refresh(...) end
+	mp.RefreshChest = function(...) chests = chests + 1 return chest(...) end
+	Advance(5)
+	draws, chests = 0, 0
+	for _ = 1, 20 do Cc.R.Changed("members") end   -- a burst (an online list in parts, roster updates)
+	ok(draws == 0, "a change is noted, not drawn at once")
+	Advance(0.1)
+	ok(draws == 1, "a burst of changes is drawn once (" .. draws .. ")")
+	for _ = 1, 10 do Cc.R.Changed("peer") Advance(0.5) end
+	ok(draws >= 2 and draws <= 4, "changes that keep coming: at most one redraw every 2 seconds (" .. draws .. " in 5 seconds)")
+	Advance(5)
+	draws, chests = 0, 0
+	Cc.R.Changed("gold", "Someone")
+	Advance(3)
+	ok(chests == 1 and draws == 0, "new gold redraws only the war chest (" .. chests .. ", " .. draws .. ")")
+	Cc.R.Changed("gear", "Someone")
+	Cc.R.Changed("profs")
+	Advance(3)
+	ok(draws == 0, "new gear redraws nothing while the gear columns are off, nor professions the Members page")
+	Cc.R.db.features.gear = true
+	Cc.R.Changed("gear", "Someone")
+	Advance(3)
+	ok(draws == 1, "new gear redraws the list while they are on")
+	Cc.R.db.features.gear = false
+	mp:Refresh()
+	local first, dp, dps = mp.list.items[1], mp.list.box.dp, Cc.dataProviders
+	mp:Refresh()
+	ok(mp.list.items[1] == first and mp.list.box.dp == dp and Cc.dataProviders == dps,
+		"a redraw with nothing new keeps the rows' items, and Blizzard's list keeps its list")
+	mp.headers[2].scripts.OnClick(mp.headers[2])
+	ok(mp.list.box.dp ~= dp and mp.list.items[1].level == 60, "a new order is a new list for it")
+	Cc.R.db.memberSort.key, Cc.R.db.memberSort.desc = "guild", false
+	mp:Refresh()
+	mp.Refresh, mp.RefreshChest = refresh, chest
+
+	local said = 0
+	Cc.R.OnChange(function(what) if what == "members" then said = said + 1 end end)
+	local CM = Cc.ns.Members
+	CM.ReadOwn()
+	local own = CM.Get("Nerdelandslaget II")
+	local m5 = own.list[5]
+	said = 0
+	local _, changed = CM.ReadOwn()
+	ok(said == 0 and not changed and CM.Get("Nerdelandslaget II") == own and own.list[5] == m5,
+		"the roster read again with nothing new changes nothing, and makes no new tables")
+	bigRoster[5][2] = bigRoster[5][2] + 1   -- a level up
+	_, changed = CM.ReadOwn()
+	ok(said == 1 and changed and own.list[5] == m5 and m5.level == bigRoster[5][2], "a level up is a change, said as \"members\"")
+	bigRoster[5][2] = bigRoster[5][2] - 1
+	bigRoster[7][4] = false   -- someone logs off
+	CM.ReadOwn()
+	ok(said == 2 and not CM.IsOnline("Member Number07") and #own.list == 59 and own.online == 59, "and logging off (" .. said .. ")")
+	bigRoster[7][4] = true
+	CM.ReadOwn()
+	ok(said == 3 and CM.IsOnline("Member Number07") and CM.ClassOf("Member Number07") == "MAGE", "and on again")
+	bigRoster[5][2] = bigRoster[5][2] + 1
+	Cc.Fire("GUILD_ROSTER_UPDATE")
+	Advance(1.5)
+	ok(m5.level == bigRoster[5][2], "the game's roster update reads it, a second later")
+	bigRoster[5][2] = bigRoster[5][2] - 1
+	CM.ReadOwn()
+	local o1 = CM.Offline()[1]
+	ok(o1 and CM.Offline()[1] == o1, "who is offline is kept in the same tables too")
+end
+
 -- Guild notes cross to the other guilds (T, with who is offline); officer notes never do.
 A.notes["Offline Olaf"] = "Kari sin alt / BS"
 A.notes["Bjorn Ironside"] = "Tank; |cffff0000red|r"
@@ -865,8 +1056,12 @@ Advance(25)   -- (past the time Aria waits before sending the same recipes again
 local bs = RowOf(pp.list, function(it) return it.id == 164 end)
 bs.link.scripts.OnClick(bs.link, "LeftButton")
 ok(rv.shown and not pp.listView.shown and rv.list.empty.text:find("Asking Aria", 1, true), "clicking a profession opens its recipes, asking the player: " .. tostring(rv.list.empty.text))
-Advance(3)
+for _ = 1, 10 do   -- (the question waits its turn behind what is already being sent, such as our online list)
+	if has(Cc.sent, "W;Aria Ashfall;164") then break end
+	Advance(0.5)
+end
 ok(has(Cc.sent, "W;Aria Ashfall;164"), "the question goes out")
+Advance(3)
 local ritems = rv.list.items
 ok(#ritems == 40 and ritems[1].name == "Bronze Thing 01" and ritems[40].name == "Copper Thing 38", "the answer fills the list, A to Z (" .. #ritems .. ")")
 ok(rv.title.text:find("Blacksmithing 250/300", 1, true) and rv.title.text:find("40 recipes", 1, true), "the title: who, profession, skill, how many: " .. tostring(rv.title.text))
@@ -1837,6 +2032,17 @@ end)()
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })
 Advance(30)
 ok(E.R.ready and E.R.ChannelID() == nil, "a client without the channel still starts")
+
+-- Garbage while the guild window is open (1.12): a network as busy as two guilds of 500 members,
+-- the window on Members with offline players shown. (The clients above are left out of it.)
+;(function()
+	for _, o in ipairs(clients) do o.joined, o.opts.noChannel = false, true end
+	local b = Meter.Bench(3)
+	print(b.text)
+	ok(b.listed > 900, "the Members page lists everyone (" .. b.listed .. ")")
+	ok(b.draws <= 10, "a few redraws a minute, not one for every message (" .. b.draws .. ")")
+	ok(b.openKB < 1000, ("the open window makes little garbage: %d KB a minute"):format(b.openKB))
+end)()
 
 print(("%d/%d checks passed"):format(checks - fails, checks))
 os.exit(fails == 0 and 0 or 1)

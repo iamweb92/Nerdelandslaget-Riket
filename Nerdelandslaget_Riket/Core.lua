@@ -188,10 +188,10 @@ function R.FindMyName()
 	local prefix = short and (short .. " ")
 	local match, count = nil, 0
 	for i = 1, R.Plain((GetNumGuildMembers())) or 0 do
-		local res = { pcall(GetGuildRosterInfo, i) }
-		local name = res[1] and R.Name(R.Plain(res[2]))
+		local ok, full, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rguid = pcall(GetGuildRosterInfo, i)
+		local name = ok and R.Name(R.Plain(full))
 		if name then
-			if guid and R.Plain(res[18]) == guid then R.LearnName(name) return name end
+			if guid and R.Plain(rguid) == guid then R.LearnName(name) return name end
 			if name == short then return nil end   -- the game's name is our whole name after all
 			if prefix and name:sub(1, #prefix) == prefix then match, count = name, count + 1 end
 		end
@@ -202,14 +202,22 @@ end
 
 -- Is this a guild of the network? Every guild with "nerd" or "nørd" (1.4.6) in its name, any
 -- case. (lower() knows only A to Z, so Ø becomes ø by hand: both are two bytes in UTF-8.)
+-- Asked for every message that comes in, so each name's answer is kept (a few dozen names at
+-- most; the list starts over if something sends many made-up ones).
 R.GUILD_WORDS = { "nerd", "n\195\184rd" }
+local nerdNames, nerdCount = {}, 0
 function R.IsNerdGuild(name)
 	if type(name) ~= "string" or IsSecret(name) then return false end
+	local known = nerdNames[name]
+	if known ~= nil then return known end
 	local low = name:lower():gsub("\195\152", "\195\184")
+	local yes = false
 	for _, word in ipairs(R.GUILD_WORDS) do
-		if low:find(word, 1, true) then return true end
+		if low:find(word, 1, true) then yes = true break end
 	end
-	return false
+	if nerdCount >= 200 then nerdNames, nerdCount = {}, 0 end
+	nerdNames[name], nerdCount = yes, nerdCount + 1
+	return yes
 end
 
 -- Our guild's name, or nil when we are in no guild of the network.
@@ -451,8 +459,13 @@ function R.CleanDiscord(s)
 	return s
 end
 
+-- (asked for every message that comes in: cleaned once for each name set)
+local rawDiscord, cleanDiscord = nil, nil
 function R.Discord()
-	return R.db and R.CleanDiscord(R.db.discord)
+	if not R.db then return nil end
+	local raw = R.db.discord
+	if raw ~= rawDiscord or raw == nil then rawDiscord, cleanDiscord = raw, R.CleanDiscord(raw) end
+	return cleanDiscord
 end
 
 function R.DiscordOf(name)
@@ -581,7 +594,9 @@ local function KeepMine()
 		R.db.gold[me] = nil
 		return nil
 	end
-	R.db.gold[me] = { g = g, c = c, t = time() }
+	local e = R.db.gold[me]   -- (asked for at every look at the war chest: kept, not made anew)
+	if type(e) ~= "table" then e = {} R.db.gold[me] = e end
+	e.g, e.c, e.t = g, c, time()
 	return g, c
 end
 
@@ -737,7 +752,9 @@ local function KeepGear()
 	if not me or not g or not R.db then return nil end
 	local i, s, q = R.MyGear()
 	if not i then return nil end
-	R.db.gear[me] = { g = g, i = i, s = s, q = q, t = time() }
+	local e = R.db.gear[me]   -- (asked for at every look at the Members list: kept, not made anew)
+	if type(e) ~= "table" then e = {} R.db.gear[me] = e end
+	e.g, e.i, e.s, e.q, e.t = g, i, s, q, time()
 	return g, i, s, q
 end
 

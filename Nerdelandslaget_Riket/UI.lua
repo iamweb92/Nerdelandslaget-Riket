@@ -356,11 +356,28 @@ local function List(parent, rowH, create, update, emptyText)
 	holder.empty:SetPoint("TOPRIGHT", -20, -40)
 	holder.empty:SetWordWrap(true)
 	holder.empty:SetText(emptyText or "")
+	-- The same items in the same order as last time (a page that keeps its items, redrawn for a
+	-- change in some of them): Blizzard's list keeps them, and only the rows it shows are filled
+	-- in again. Anything else is a new list for it.
+	local prev = {}
 	function holder:SetItems(items)
 		items = items or {}
-		for i, it in ipairs(items) do it.index = i end
+		local same = self.native and #items == #prev and self.box ~= nil and type(self.box.ForEachFrame) == "function"
+		for i, it in ipairs(items) do
+			it.index = i
+			if prev[i] ~= it then same = false end
+		end
 		self.items = items
-		local ok, err = pcall(set, items)
+		local ok, err
+		if same then
+			ok, err = pcall(self.box.ForEachFrame, self.box, function(row, item)
+				if item then FillRow(row, item, update) end
+			end)
+		else
+			ok, err = pcall(set, items)
+		end
+		for i = 1, #items do prev[i] = items[i] end
+		for i = #items + 1, #prev do prev[i] = nil end
 		if not ok and self.native then   -- the scroll box refused: use the plain list from now on
 			R.Log("scroll box failed:", err)
 			self.native = false
@@ -520,8 +537,9 @@ end
 
 local function SortMembers(items, key, desc)
 	local mine = R.MyGuild()
+	for _, m in ipairs(items) do m.sortv = MemberValue(m, key, mine) end   -- (once each, not at every comparison)
 	table.sort(items, function(a, b)
-		local va, vb = MemberValue(a, key, mine), MemberValue(b, key, mine)
+		local va, vb = a.sortv, b.sortv
 		if va ~= vb then
 			if va == nil then return false end
 			if vb == nil then return true end
@@ -559,12 +577,12 @@ end
 
 -- Does a member match the search q (folded to lower case)? By name or Discord name, or by their
 -- guild note or officer note: then the second value is the note, to show in the list.
+local function In(s, q) return s ~= nil and R.Fold(s):find(q, 1, true) ~= nil end
 function UI.MemberMatches(m, q)
-	local function In(s) return s and R.Fold(s):find(q, 1, true) ~= nil end
-	if In(m.name) or In(m.discord) then return true, nil end
+	if In(m.name, q) or In(m.discord, q) then return true, nil end
 	local note, officer = M.NoteOf(m.name), M.OfficerNoteOf(m.name)
-	if In(note) then return true, note end
-	if In(officer) then return true, "Officer note: " .. officer end
+	if In(note, q) then return true, note end
+	if In(officer, q) then return true, "Officer note: " .. officer end
 	return false
 end
 
@@ -843,36 +861,71 @@ local function BuildMembers(page, width)
 	local chest = Chest(page)
 	hint:SetPoint("RIGHT", chest, "LEFT", -16, 0)   -- (cut short rather than under the war chest)
 
+	-- The rows' items, one for each member listed, are kept from one redraw to the next: a redraw
+	-- fills them in again instead of making a thousand new tables, and Blizzard's list keeps
+	-- them while the order is the same. pool: [guild] = { [name] = item }; shown: the list.
+	local pool, shown, turn = {}, {}, 0
+	local function Item(g, name)
+		local byName = pool[g]
+		if not byName then byName = {} pool[g] = byName end
+		local it = byName[name]
+		if not it then it = { name = name, guild = g } byName[name] = it end
+		if it.turn == turn then return nil end   -- (listed twice: once is enough)
+		it.turn = turn
+		return it
+	end
+	local function Add(it, q, n)   -- n: how many are listed so far; returns the new count
+		if q ~= "" then
+			local hit, found = UI.MemberMatches(it, q)
+			if not hit then return n end
+			it.found = found
+		end
+		n = n + 1
+		shown[n] = it
+		return n
+	end
+
 	function page:Refresh()
 		self:Layout()
-		local items, hidden = {}, 0
+		turn = turn + 1
+		local n, hidden = 0, 0
 		local q = R.Fold(strtrim(search:GetText() or ""))
-		local function Add(m)
-			if q == "" then items[#items + 1] = m return end
-			local hit, found = UI.MemberMatches(m, q)
-			if hit then
-				m.found = found
-				items[#items + 1] = m
-			end
-		end
 		for _, g in ipairs(R.Guilds()) do
 			local e = M.Get(g)
 			if e then
 				for _, m in ipairs(e.list) do
-					Add({ name = m.name, level = m.level, class = m.class, zone = m.zone, guild = g,
-						rank = m.rank or M.RankName(g, m.rankIndex), rankIndex = m.rankIndex, discord = R.DiscordOf(m.name),
-						gear = R.GearOf(m.name) })
+					local it = Item(g, m.name)
+					if it then
+						it.level, it.class, it.zone, it.rankIndex = m.level, m.class, m.zone, m.rankIndex
+						it.rank = m.rank or M.RankName(g, m.rankIndex)
+						it.discord, it.gear = R.DiscordOf(m.name), R.GearOf(m.name)
+						it.offline, it.seen, it.unknown, it.found = nil, nil, nil, nil
+						n = Add(it, q, n)
+					end
 				end
 			end
 		end
 		for _, m in ipairs(M.Offline()) do
 			if R.db.memberOffline or q ~= "" then   -- (a search looks among who is offline too)
-				m.offline, m.discord, m.gear = true, R.DiscordOf(m.name), R.GearOf(m.name)
-				Add(m)
+				local it = Item(m.guild, m.name)
+				if it then
+					it.level, it.class, it.zone, it.rankIndex, it.rank = m.level, m.class, nil, m.rankIndex, m.rank
+					it.discord, it.gear = R.DiscordOf(m.name), R.GearOf(m.name)
+					it.offline, it.seen, it.unknown, it.found = true, m.seen, m.unknown, nil
+					n = Add(it, q, n)
+				end
 			else
 				hidden = hidden + 1
 			end
 		end
+		for i = n + 1, #shown do shown[i] = nil end
+		for g, byName in pairs(pool) do   -- (the items of members no longer listed go)
+			for name, it in pairs(byName) do
+				if it.turn ~= turn then byName[name] = nil end
+			end
+			if next(byName) == nil then pool[g] = nil end
+		end
+		local items = shown
 		if q ~= "" then
 			list.empty:SetText("Nobody's name, Discord name or guild note holds \"" .. strtrim(search:GetText()) .. "\".")
 		else
@@ -1264,7 +1317,7 @@ local function BuildProfessions(page, width)
 	end
 
 	R.OnChange(function(what, name, id)
-		if what == "recipes" and lv:IsShown() and found:IsShown() and page:IsVisible() then page:FillList() return end   -- new recipes for the search
+		if what == "recipes" and lv:IsShown() and found:IsShown() and page:IsVisible() then UI.Soon("recipes") return end   -- new recipes for the search
 		if what ~= "recipes" or not rv:IsShown() then return end
 		local item = view.item
 		if item and item.name == name and item.id == id then
@@ -1273,8 +1326,19 @@ local function BuildProfessions(page, width)
 		end
 	end)
 
+	-- The filter's menu is made again only when the professions in it or the choice changed
+	-- (making it makes a description of every entry).
+	local menuIds, menuFilter = {}, nil
 	function page:Refresh()
-		filter:RiketUpdate(FilterLabel())
+		local known, f = P.Known(), R.db.profFilter or 0
+		local same = f == menuFilter and #known == #menuIds
+		for i, k in ipairs(known) do
+			if menuIds[i] ~= k.id then same = false end
+			menuIds[i] = k.id
+		end
+		for i = #known + 1, #menuIds do menuIds[i] = nil end
+		menuFilter = f
+		if not same then filter:RiketUpdate(FilterLabel()) end
 		self:FillList()
 		if rv:IsShown() then rv:Fill() end
 	end
@@ -1642,12 +1706,62 @@ local function Build(panel)
 	ns.Promote.Attach(pages[PAGE_MEMBERS], frame)
 end
 
+---------------------------------------------------------------------------
+-- Keeping the window current. What the others send (lists, hellos, gold, gear) comes all the
+-- time and often in bursts, and redrawing a page of a thousand members for each was most of
+-- what Riket cost while the window was open. So a change is only noted, the window catches up
+-- at most every REFRESH_GAP seconds, and only what shows it is redrawn: gold only the war
+-- chest, gear only the Members list while its gear columns are on, any other kind only the page
+-- that shows that kind (SHOWS) and the top bar.
+---------------------------------------------------------------------------
+
+UI.REFRESH_GAP = 2
+local SHOWS = {
+	[PAGE_MEMBERS] = { members = true, peer = true, ready = true, guild = true, discord = true, me = true, verify = true },
+	[PAGE_PROFS] = { members = true, peer = true, ready = true, guild = true, me = true, profs = true, recipes = true },
+	[PAGE_DISCORD] = { members = true, ready = true, guild = true, discord = true, me = true, verify = true },
+}
+local NOT_IN_BAR = { profs = true, recipes = true, gold = true, gear = true }   -- (who is online, the promote button)
+local dirty, soon, drawn = {}, false, nil
+
 function UI.Refresh()
 	if not frame or not frame:IsShown() then return end
+	dirty, drawn = {}, GetTime()   -- (all of it, now: what was waiting too)
 	Safe("place the promote button", ns.Promote.Update)
 	Status()
 	local i = R.db.tab or PAGE_MEMBERS
 	if pages[i] and pages[i]:IsShown() and pages[i].Refresh then pages[i]:Refresh() end
+end
+
+function UI.Flush()
+	soon = false
+	local d = dirty
+	dirty = {}
+	if not frame or not frame:IsShown() then return end
+	drawn = GetTime()
+	local i = R.db.tab or PAGE_MEMBERS
+	local page = pages[i]
+	local bar, full = false, false
+	for what in pairs(d) do
+		if not NOT_IN_BAR[what] then bar = true end
+		if SHOWS[i] and SHOWS[i][what] then full = true end
+	end
+	if bar then
+		Safe("place the promote button", ns.Promote.Update)
+		Status()
+	end
+	if not (page and page:IsShown() and page.Refresh) then return end
+	if i == PAGE_MEMBERS and d.gear and UI.Feature("gear") then full = true end
+	if full then page:Refresh()
+	elseif i == PAGE_MEMBERS and d.gold then page:RefreshChest() end
+end
+
+-- A change of this kind ("members", "gold"...) while the window is open: it catches up soon.
+function UI.Soon(what)
+	dirty[what] = true
+	if soon then return end
+	soon = true
+	C_Timer.After(drawn and math.max(0, drawn + UI.REFRESH_GAP - GetTime()) or 0, UI.Flush)
 end
 
 ---------------------------------------------------------------------------
@@ -2255,6 +2369,8 @@ function UI.Toggle()
 	if frame and frame:IsShown() then J.Close() else UI.Open() end
 end
 
+local REDRAWN = { members = true, profs = true, peer = true, ready = true, guild = true, discord = true, me = true,
+	gold = true, gear = true, verify = true }
 R.OnChange(function(what, e)
 	if what == "guild" or what == "ready" or what == "discord" then
 		Safe("place its tabs", J.PlaceTabs)
@@ -2263,9 +2379,7 @@ R.OnChange(function(what, e)
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
 	if not frame or not frame:IsShown() then return end
-	if what == "members" or what == "profs" or what == "peer" or what == "ready" or what == "guild" or what == "discord" or what == "me" or what == "gold" or what == "gear" or what == "verify" then
-		UI.Refresh()
-	end
+	if REDRAWN[what] then UI.Soon(what) end
 end)
 
 ---------------------------------------------------------------------------

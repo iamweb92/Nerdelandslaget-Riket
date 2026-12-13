@@ -107,18 +107,20 @@ function P.Encode(ids)
 	return table.concat(out, ","), #sorted
 end
 
--- The ids, or nil if the text isn't a recipe list.
-function P.Decode(s)
+-- The ids, or nil if the text isn't a recipe list. check: only whether it is one (true or nil),
+-- without making the table.
+function P.Decode(s, check)
 	if type(s) ~= "string" or s == "" or not s:match("^[0-9a-z,]+$") then return nil end
-	local ids, prev = {}, 0
-	for part in (s .. ","):gmatch("([^,]*),") do
+	if s:find(",,", 1, true) or s:sub(1, 1) == "," or s:sub(-1) == "," then return nil end   -- (an empty step)
+	local ids, prev, n = not check and {} or nil, 0, 0
+	for part in s:gmatch("[^,]+") do
 		local step = tonumber(part, 36)
 		if not step or step == 0 then return nil end
-		prev = prev + step
-		ids[#ids + 1] = prev
-		if #ids > P.RECIPES_MAX then return nil end
+		prev, n = prev + step, n + 1
+		if ids then ids[n] = prev end
+		if n > P.RECIPES_MAX then return nil end
 	end
-	return ids
+	return ids or true
 end
 
 -- A recipe's name, icon and link, from the game's spell data (a recipe's id is its spell's).
@@ -146,17 +148,24 @@ end
 -- Everyone's recipes whose name holds q (already folded, see R.Fold), in one profession or in
 -- all (0), offline players' too: { id (the recipe's), name, crafter, guild, class, me, prof
 -- (the profession's row, as P.Rows gives it) }, in no order.
+-- It runs at every key pressed in the search box, over every recipe Riket has heard of, so the
+-- recipe lists are read as they are kept instead of unpacked into a table each (P.Decode).
 function P.FindRecipes(q, filter)
 	local out = {}
 	if type(q) ~= "string" or q == "" or not R.db then return out end
 	local rows = {}
-	for _, row in ipairs(P.Rows(filter or 0)) do rows[row.name .. ":" .. row.id] = row end
+	for _, row in ipairs(P.Rows(filter or 0)) do
+		rows[row.name] = rows[row.name] or {}
+		rows[row.name][row.id] = row
+	end
 	for who, byProf in pairs(R.db.recipes) do
-		if type(byProf) == "table" then
+		if type(byProf) == "table" and rows[who] then
 			for id, rec in pairs(byProf) do
-				local row = rows[who .. ":" .. tostring(id)]
-				if row and type(rec) == "table" then
-					for _, rid in ipairs(P.Decode(rec.s) or {}) do
+				local row = rows[who][id]
+				if row and type(rec) == "table" and P.Decode(rec.s, true) then
+					local rid = 0
+					for step in rec.s:gmatch("[^,]+") do
+						rid = rid + tonumber(step, 36)
 						local name = P.RecipeName(rid)
 						if name and folded[rid]:find(q, 1, true) then
 							out[#out + 1] = { id = rid, name = name, crafter = who, guild = row.guild, class = row.class, me = row.me, prof = row }
@@ -505,12 +514,22 @@ function P.Rows(filter)
 	return rows
 end
 
--- The professions anyone on the board has, for the filter.
+-- The professions anyone on the board has, for the filter, A to Z. (Read from the board itself:
+-- the Professions page asks at every redraw, and P.Rows would make a row for every crafter.)
+local function ByName(a, b)
+	if a.name ~= b.name then return a.name < b.name end
+	return a.id < b.id
+end
 function P.Known()
-	local seen, out = {}, {}
-	for _, row in ipairs(P.Rows(0)) do
-		if not seen[row.id] then seen[row.id] = true out[#out + 1] = { id = row.id, name = row.profession } end
+	local seen, out, now = {}, {}, time()
+	for _, c in pairs(R.db.crafters) do
+		if type(c) == "table" and type(c.profs) == "table" and now - (c.t or 0) <= P.KEEP then
+			for id in pairs(c.profs) do
+				if not seen[id] then seen[id] = true out[#out + 1] = { id = id, name = P.Name(id) } end
+			end
+		end
 	end
+	table.sort(out, ByName)
 	return out
 end
 

@@ -28,6 +28,7 @@ M.OFFLINE_PARTS_MAX = 40  -- about 280 members, the most recent
 M.NOTE_PARTS_MAX = 16     -- about 90 guild notes, online members' first, then the most recent
 
 M.guilds = {}        -- [guild] = { list = { { name, level, class, zone, rank, rankIndex } }, online, members, t, own, ranks, stamp, from }
+M.rev = 0            -- counts the changes to the guilds' lists (see Index below)
 local assembling = {} -- [guild] = { stamp, from, parts, got, n }
 local rankNames = {}  -- [guild] = { [index] = name }, from N
 local rankDigits = {} -- [guild] = { stamp, from, digits }, from G, until the list it belongs to is in
@@ -97,13 +98,17 @@ local function Keep(m, g, seen)
 end
 
 -- A guild's members as one of its lists says: everyone online and offline. Members of g in
--- neither have left it, or were away too long.
+-- neither have left it, or were away too long. (Who is in the lists is marked with a number
+-- that counts up, so no table is made for it at each roster update.)
+local listed, marks = {}, 0
 local function Replace(g, online, offline)
-	local t, listed = time(), {}
-	for _, m in ipairs(online) do listed[m.name] = true Keep(m, g, t) end
-	for _, m in ipairs(offline) do listed[m.name] = true Keep(m, g, t - (m.days or 0) * DAY) end   -- (days false: unknown)
+	local t = time()
+	marks = marks + 1
+	if marks % 100 == 0 then listed = {} end   -- (now and then, the names of those long gone go)
+	for _, m in ipairs(online) do listed[m.name] = marks Keep(m, g, t) end
+	for _, m in ipairs(offline) do listed[m.name] = marks Keep(m, g, t - (m.days or 0) * DAY) end   -- (days false: unknown)
 	for name, k in pairs(R.db.roster) do
-		if k.g == g and not listed[name] then R.db.roster[name] = nil end
+		if k.g == g and listed[name] ~= marks then R.db.roster[name] = nil end
 	end
 end
 
@@ -120,25 +125,31 @@ function M.Prune()
 end
 
 -- Members of the guilds who are offline, last online within OFFLINE_DAYS: { name, guild, level,
--- class, rankIndex, rank, seen }.
+-- class, rankIndex, rank, seen, unknown }. The Members page asks at every redraw, so the list
+-- and its entries are Riket's own, filled in again each time: read them, don't keep or change
+-- them.
+local offList, offPool, offTurn = {}, {}, 0
 function M.Offline()
 	if not R.db then return {} end
-	local online, t = {}, time()
-	for g, e in pairs(M.guilds) do
-		if M.Get(g) then for _, m in ipairs(e.list) do online[m.name] = true end end
-	end
-	for name, p in pairs(R.peers) do
-		if t - p.t <= R.PEER_FOR then online[name] = true end
-	end
-	online[R.Me() or ""] = true
-	local out, limit = {}, t - M.OFFLINE_DAYS * DAY
+	local t = time()
+	local limit = t - M.OFFLINE_DAYS * DAY
+	offTurn = offTurn + 1
+	local n = 0
 	for name, k in pairs(R.db.roster) do
-		if not online[name] and type(k) == "table" and k.g and k.s and k.s >= limit then
-			out[#out + 1] = { name = name, guild = k.g, level = k.l, class = k.c, rankIndex = k.r,
-				rank = M.RankName(k.g, k.r), seen = math.min(k.s, t), unknown = k.u }
+		if type(k) == "table" and k.g and k.s and k.s >= limit and not M.IsOnline(name) then
+			local o = offPool[name]
+			if not o then o = { name = name } offPool[name] = o end
+			o.guild, o.level, o.class, o.rankIndex = k.g, k.l, k.c, k.r
+			o.rank, o.seen, o.unknown, o.turn = M.RankName(k.g, k.r), math.min(k.s, t), k.u, offTurn
+			n = n + 1
+			offList[n] = o
 		end
 	end
-	return out
+	for i = n + 1, #offList do offList[i] = nil end
+	for name, o in pairs(offPool) do
+		if o.turn ~= offTurn then offPool[name] = nil end
+	end
+	return offList
 end
 
 -- Days since a roster member was last online, or nil if the game doesn't say.
@@ -153,48 +164,126 @@ end
 
 -- Our own guild's members, from the game's roster: list = online, offline = the rest last
 -- online within OFFLINE_DAYS, most recent first.
+-- The roster is read again at every roster update, which in a big guild comes often, mostly
+-- with nothing new. So each member keeps one table from one reading to the next (as do the
+-- lists), and "members" is said only when something the window shows has changed: who is in
+-- the guild, online or offline, their level, class, rank, zone, notes, or a new day offline.
+local ownPool, ownReads = {}, 0   -- [name] = that member of our guild, as last read
+local rankScratch = {}
+
+-- Puts v in m[key]; true if it was something else.
+local function Put(m, key, v)
+	if m[key] == v then return false end
+	m[key] = v
+	return true
+end
+
+local function Day(d) return d and math.floor(d) or d end   -- (nil and false as they are)
+
+local function ByDays(a, b)
+	if (a.days or 1e9) ~= (b.days or 1e9) then return (a.days or 1e9) < (b.days or 1e9) end
+	return a.name < b.name
+end
+
+-- Is this member of our guild in the lists of the last reading?
+local function Listed(m) return m ~= nil and m.read == ownReads and m.where ~= false end
+
+local function KeepNote(g, m)
+	local k = R.db.notes[m.name]
+	if m.note then
+		if type(k) == "table" and k.g == g then k.n = m.note else R.db.notes[m.name] = { g = g, n = m.note } end
+	elseif k ~= nil and (type(k) ~= "table" or k.g == g) then
+		R.db.notes[m.name] = nil
+	end
+	M.officer[m.name] = m.officer
+end
+
 function M.ReadOwn()
 	local g = R.MyGuild()
 	if not g then return nil end
 	local total = Plain((GetNumGuildMembers())) or 0
-	local list, offline, ranks = {}, {}, {}
+	local e = M.guilds[g]
+	if not (e and e.own) then
+		e = { list = {}, offline = {}, ranks = {}, own = true }
+		M.guilds[g] = e
+	end
+	ownReads = ownReads + 1
+	local changed = e.members ~= total
+	local list, offline, nOn, nOff = e.list, e.offline, 0, 0
+	for k in pairs(rankScratch) do rankScratch[k] = nil end
 	for i = 1, total do
 		local ok, name, rank, rankIndex, level, _, zone, note, officer, online, _, class = pcall(GetGuildRosterInfo, i)
 		name = ok and R.Name(Plain(name))
-		if name then
+		local m = name and ownPool[name]
+		if name and not (m and m.read == ownReads) then   -- (a name twice in the roster: once is enough)
+			if not m then m = { name = name } ownPool[name] = m end
+			m.read = ownReads
 			rank, rankIndex = Plain(rank), Plain(rankIndex)
 			if type(rankIndex) ~= "number" then rankIndex = nil end
-			if rankIndex and not ranks[rankIndex] then ranks[rankIndex] = CleanRank(rank) end
-			local m = { name = name, level = Plain(level), class = Plain(class), rank = rank, rankIndex = rankIndex,
-				note = CleanNote(Plain(note)), officer = CleanNote(Plain(officer)) }
+			if rankIndex and not rankScratch[rankIndex] then rankScratch[rankIndex] = CleanRank(rank) end
+			local c = Put(m, "level", Plain(level))
+			c = Put(m, "class", Plain(class)) or c
+			c = Put(m, "rank", rank) or c
+			c = Put(m, "rankIndex", rankIndex) or c
+			c = Put(m, "note", CleanNote(Plain(note))) or c
+			c = Put(m, "officer", CleanNote(Plain(officer))) or c
+			local where
 			if Plain(online) then
-				m.zone = Plain(zone)
-				list[#list + 1] = m
+				where = "on"
+				c = Put(m, "zone", Plain(zone)) or c
+				m.days = nil
+				nOn = nOn + 1
+				list[nOn] = m
 			else
-				m.days = DaysOffline(i) or false
-				if not m.days or m.days <= M.OFFLINE_DAYS then offline[#offline + 1] = m end
+				local days = DaysOffline(i) or false
+				if Day(days) ~= Day(m.days) then c = true end   -- (the hours tick on: not a change)
+				m.zone, m.days = nil, days
+				where = false
+				if not days or days <= M.OFFLINE_DAYS then
+					where = "off"
+					nOff = nOff + 1
+					offline[nOff] = m
+				end
 			end
+			if Put(m, "where", where) or c then changed = true end
 		end
 	end
-	table.sort(offline, function(a, b)
-		if (a.days or 1e9) ~= (b.days or 1e9) then return (a.days or 1e9) < (b.days or 1e9) end
-		return a.name < b.name
-	end)
-	M.guilds[g] = { list = list, offline = offline, online = #list, members = total, t = time(), own = true, ranks = ranks }
-	if R.db and #list > 0 then   -- (a roster still loading lists nobody, not even us)
-		Replace(g, list, offline)
-		if next(ranks) then R.db.ranks[g] = ranks end
-		local notes, officer = {}, {}
-		for _, l in ipairs({ list, offline }) do
-			for _, m in ipairs(l) do
-				notes[m.name], officer[m.name] = m.note, m.officer
-			end
+	for i = nOn + 1, #list do list[i] = nil end
+	for i = nOff + 1, #offline do offline[i] = nil end
+	for name, m in pairs(ownPool) do   -- gone from the roster
+		if m.read ~= ownReads then
+			ownPool[name] = nil
+			if m.where then changed = true end
 		end
-		SetNotes(g, notes)
-		M.officer = officer
+	end
+	table.sort(offline, ByDays)
+	local same = true
+	for k, v in pairs(rankScratch) do if e.ranks[k] ~= v then same = false end end
+	for k in pairs(e.ranks) do if rankScratch[k] == nil then same = false end end
+	if not same then
+		local ranks = {}
+		for k, v in pairs(rankScratch) do ranks[k] = v end
+		e.ranks, changed = ranks, true
+	end
+	e.online, e.members, e.t = nOn, total, time()
+	if R.db and nOn > 0 then   -- (a roster still loading lists nobody, not even us)
+		Replace(g, list, offline)
+		if next(e.ranks) then R.db.ranks[g] = e.ranks end
+		for i = 1, nOn do KeepNote(g, list[i]) end
+		for i = 1, nOff do KeepNote(g, offline[i]) end
+		for name, k in pairs(R.db.notes) do   -- (the notes of those no longer listed go)
+			if type(k) ~= "table" or (k.g == g and not Listed(ownPool[name])) then R.db.notes[name] = nil end
+		end
+		for name in pairs(M.officer) do
+			if not Listed(ownPool[name]) then M.officer[name] = nil end
+		end
 	end
 	if not R.fullName then R.FindMyName() end
-	return M.guilds[g]
+	if changed then
+		M.rev = M.rev + 1
+		R.Changed("members")
+	end
+	return e, changed
 end
 
 -- This character's public guild note and roster index, or nil while the roster isn't in.
@@ -228,6 +317,28 @@ function M.WriteNote(text)
 	return false
 end
 
+-- Who is in the guilds' online lists, by name: asked for every row of the Professions page and
+-- every chat line, so it is looked up in an index instead of read through every list each time.
+-- The index is made again when a list changes (M.rev counts that) or one runs out (M.KEEP).
+local fresh, classes = {}, {}   -- [name] = true, in a list fresh enough to show; [name] = class, from any list
+local indexRev, indexUntil = -1, 0
+local NONE = {}
+local function Index()
+	local t = time()
+	if indexRev == M.rev and t <= indexUntil then return end
+	indexRev, indexUntil = M.rev, math.huge
+	for k in pairs(fresh) do fresh[k] = nil end
+	for k in pairs(classes) do classes[k] = nil end
+	for g, e in pairs(M.guilds) do
+		local shown = M.Get(g) ~= nil
+		if shown and not e.own then indexUntil = math.min(indexUntil, e.t + M.KEEP) end
+		for _, m in ipairs(e.list or NONE) do
+			if shown then fresh[m.name] = true end
+			if m.class and classes[m.name] == nil then classes[m.name] = m.class end
+		end
+	end
+end
+
 -- Is this player online? Everyone who shares professions runs Riket, and Riket says hello every
 -- minute; the guilds' online lists cover the rest.
 function M.IsOnline(name)
@@ -235,25 +346,16 @@ function M.IsOnline(name)
 	if name == R.Me() then return true end
 	local p = R.peers[name]
 	if p and time() - p.t <= R.PEER_FOR then return true end
-	for g, e in pairs(M.guilds) do
-		if M.Get(g) then
-			for _, m in ipairs(e.list or {}) do
-				if m.name == name then return true end
-			end
-		end
-	end
-	return false
+	Index()
+	return fresh[name] == true
 end
 
 -- A player's class (its file name, "MAGE"), from whatever Riket knows of them: the guilds'
 -- online lists, the members kept between sessions, the professions board. Nil if none says.
 function M.ClassOf(name)
 	if not name then return nil end
-	for _, e in pairs(M.guilds) do
-		for _, m in ipairs(e.list or {}) do
-			if m.name == name and m.class then return m.class end
-		end
-	end
+	Index()
+	if classes[name] then return classes[name] end
 	local k = R.db and R.db.roster[name]
 	if type(k) == "table" and k.c then return k.c end
 	local c = R.db and R.db.crafters[name]
@@ -281,13 +383,14 @@ function M.Send()
 	stamp = stamp % 999 + 1
 	local head = ("O;%s;%d;99;99;%d;%d;"):format(g, stamp, own.online, own.members)
 	local budget = R.MAX_BYTES - #head
-	local parts, counts, cur = {}, {}, {}
+	local parts, counts, cur, len = {}, {}, {}, 0   -- len: the part so far, joined by '/'
 	for _, m in ipairs(own.list) do
 		local e = m.name .. "," .. (m.level or 0) .. "," .. R.ClassID(m.class)
-		if #cur > 0 and #table.concat(cur, "/") + 1 + #e > budget then
+		if #cur > 0 and len + 1 + #e > budget then
 			parts[#parts + 1], counts[#parts + 1] = table.concat(cur, "/"), #cur
-			cur = {}
+			cur, len = {}, 0
 		end
+		len = len + (#cur > 0 and 1 or 0) + #e
 		cur[#cur + 1] = e
 	end
 	parts[#parts + 1], counts[#parts + 1] = table.concat(cur, "/"), #cur   -- (nobody online still says so)
@@ -324,16 +427,17 @@ function M.SendOffline()
 	local g = R.MyGuild()
 	offStamp = offStamp % 999 + 1
 	local budget = R.MAX_BYTES - #("F;%s;%d;99;99;"):format(g, offStamp)
-	local parts, cur = {}, {}
+	local parts, cur, len = {}, {}, 0
 	for _, m in ipairs(own.offline) do
 		local ri = m.rankIndex
 		local e = m.name .. "," .. (m.level or 0) .. "," .. R.ClassID(m.class) .. "," ..
 			((ri and ri >= 0 and ri <= 9) and tostring(ri) or "-") .. "," .. (m.days and math.floor(m.days) or "-")
-		if #cur > 0 and #table.concat(cur, "/") + 1 + #e > budget then
+		if #cur > 0 and len + 1 + #e > budget then
 			parts[#parts + 1] = table.concat(cur, "/")
-			cur = {}
+			cur, len = {}, 0
 			if #parts == M.OFFLINE_PARTS_MAX then break end
 		end
+		len = len + (#cur > 0 and 1 or 0) + #e
 		cur[#cur + 1] = e
 	end
 	if #parts < M.OFFLINE_PARTS_MAX then parts[#parts + 1] = table.concat(cur, "/") end   -- (nobody offline still says so)
@@ -347,16 +451,19 @@ end
 -- offline, most recent first. Sent with who is offline, after it.
 function M.SendNotes(own, g, st)
 	local budget = R.MAX_BYTES - #("T;%s;%d;99;99;"):format(g, st)
-	local parts, cur = {}, {}
+	local parts, cur, len = {}, {}, 0
 	for _, l in ipairs({ own.list, own.offline }) do
 		for _, m in ipairs(l) do
 			if m.note and #parts < M.NOTE_PARTS_MAX then
 				local e = m.name .. "," .. m.note:gsub("/", "\\")
-				if #cur > 0 and #table.concat(cur, "/") + 1 + #e > budget then
+				if #cur > 0 and len + 1 + #e > budget then
 					parts[#parts + 1] = table.concat(cur, "/")
-					cur = {}
+					cur, len = {}, 0
 				end
-				if #parts < M.NOTE_PARTS_MAX then cur[#cur + 1] = e end
+				if #parts < M.NOTE_PARTS_MAX then
+					len = len + (#cur > 0 and 1 or 0) + #e
+					cur[#cur + 1] = e
+				end
 			end
 		end
 	end
@@ -401,6 +508,7 @@ R.Handle("O", function(rest, who)
 	end
 	M.guilds[g] = { list = all, online = tonumber(f[5]) or #all, members = tonumber(f[6]), t = time(), from = who,
 		stamp = st, ranks = rankNames[g] }
+	M.rev = M.rev + 1
 	assembling[g] = nil
 	ApplyRanks(g)
 	for _, m in ipairs(all) do Keep(m, g, time()) end
@@ -519,14 +627,15 @@ R.WhenReady(function()
 	C_Timer.NewTicker(M.OFFLINE_EVERY, function() C_Timer.After(5, M.SendOffline) end)
 end)
 
--- The roster changes often: read it once a second at most.
+-- The roster changes often: read it once a second at most (ReadOwn says "members" if anything
+-- in it changed).
 local rosterSoon = false
+local function ReadRoster()
+	rosterSoon = false
+	M.ReadOwn()
+end
 R.On("GUILD_ROSTER_UPDATE", function()
 	if not R.db or rosterSoon then return end
 	rosterSoon = true
-	C_Timer.After(1, function()
-		rosterSoon = false
-		M.ReadOwn()
-		R.Changed("members")
-	end)
+	C_Timer.After(1, ReadRoster)
 end)
