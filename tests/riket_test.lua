@@ -361,6 +361,23 @@ local function Client(name, guild, opts)
 		host.Chat = Stub("Chat")
 		host.Chat.MessageFrame = Stub("Blizzard chat")
 		host.Chat.ScrollBar = Stub("Blizzard chat bar")
+		-- the list of guild and communities on the left: 374 high, its entries 68 high from the
+		-- top; c.listEntries says how many show (the guild and "Join or Create Community")
+		local list = Stub("CommunitiesList")
+		list.GetTop = function() return 403 end
+		list.GetBottom = function() return 29 end
+		list.ScrollBox = Stub("CommunitiesList.ScrollBox")
+		list.ScrollBox.ScrollTarget = Stub("CommunitiesList.ScrollTarget")
+		c.listEntries = 2
+		local entries = {}
+		for i = 1, 6 do
+			local e = Stub("entry" .. i)
+			e.GetBottom = function() return 403 - 68 * i end
+			e.IsShown = function() return i <= c.listEntries end
+			entries[i] = e
+		end
+		list.ScrollBox.ScrollTarget.GetChildren = function() return unpack(entries) end
+		host.CommunitiesList = list
 		env.CommunitiesFrame = host
 		env.COMMUNITIES_FRAME_DISPLAY_MODES = { MINIMIZED = "MINIMIZED", CHAT = "CHAT", ROSTER = "ROSTER" }
 		return host
@@ -2028,6 +2045,67 @@ ok(not has(VL.prints, "in the guild window:") and not has(VV.prints, "in the gui
 	"no errors with Discord verification")
 
 end)()
+
+-- Christmas: Stian Blipp's GIF under the window's list of guild and communities, 1 December to
+-- 6 January, where the list leaves room for it.
+;(function()
+	local UIx, XM = Cc.ns.UI, Cc.ns.UI.XMAS
+	local function At(y, m, d) return os.time({ year = y, month = m, day = d, hour = 12 }) end
+	ok(UIx.IsChristmas(At(2026, 12, 1)) and UIx.IsChristmas(At(2026, 12, 24)) and UIx.IsChristmas(At(2027, 1, 6)),
+		"Christmas lasts from 1 December to 6 January")
+	ok(not UIx.IsChristmas(At(2026, 11, 30)) and not UIx.IsChristmas(At(2027, 1, 7)) and not UIx.IsChristmas(At(2026, 7, 1)),
+		"and not outside it")
+	local l, r, t, b = UIx.XmasCoords(XM.cols + 2)
+	local fw, fh = XM.frameW / XM.sheetW, XM.frameH / XM.sheetH
+	ok(math.abs(l - fw) + math.abs(r - 2 * fw) + math.abs(t - fh) + math.abs(b - 2 * fh) < 1e-9, "the frames go row by row through the sheet")
+
+	local x = Cc.env.NLRiketXmas
+	local list = Cc.env.CommunitiesFrame.CommunitiesList
+	ok(x and x.parent == list and x.art, "the picture has a frame of its own on the window's list")
+	x.scripts.OnUpdate(x, 1)
+	ok(not x.art.shown and x.art.file == nil, "not in November (its texture not even loaded)")
+
+	local realDate = Cc.env.date
+	Cc.env.date = function(fmt, tt) return os.date(fmt, tt or At(2026, 12, 14)) end
+	x.scripts.OnShow(x)   -- the window opens in December
+	x.scripts.OnUpdate(x, 0.01)
+	local h = XM.size * XM.frameH / XM.frameW
+	local p = x.art.points and x.art.points[#x.art.points]
+	ok(x.art.shown and x.art.file == Cc.R.MEDIA .. "jul", "in December the window shows it")
+	ok(x.art.size[1] == XM.size and math.abs(x.art.size[2] - h) < 1e-9, "at full size where there is room")
+	ok(p and p[1] == "CENTER" and p[2] == list and p[3] == "BOTTOM" and p[5] == (267 - 29) / 2,
+		"in the middle of the room under the list's last entry")
+	if XM.frames > 1 then
+		x.scripts.OnUpdate(x, XM.delay)
+		local c2 = { UIx.XmasCoords(2) }
+		ok(x.frame == 2 and x.art.coords[1] == c2[1] and x.art.coords[3] == c2[3], "the GIF's next frame after its delay")
+		for _ = 2, XM.frames do x.scripts.OnUpdate(x, XM.delay) end
+		local c1 = { UIx.XmasCoords(1) }
+		ok(x.frame == 1 and x.art.coords[1] == c1[1] and x.art.coords[3] == c1[3], "and round again after the last")
+	end
+
+	Cc.listEntries = 3   -- the player joins a community
+	x.scripts.OnUpdate(x, XM.every)
+	local s = math.min(1, (403 - 3 * 68 - 29 - 2 * XM.margin) / h)
+	ok(x.art.shown and math.abs(x.art.size[1] - XM.size * s) < 1e-9 and s < 1, "smaller under a third entry")
+	Cc.listEntries = 4
+	x.scripts.OnUpdate(x, XM.every)
+	ok(not x.art.shown, "gone where the list leaves too little room")
+	Cc.listEntries = 0
+	x.scripts.OnUpdate(x, XM.every)
+	ok(not x.art.shown, "and while the list has no entries yet (not laid out)")
+	Cc.listEntries = 2
+	x.scripts.OnUpdate(x, XM.every)
+	ok(x.art.shown, "back when there is room again")
+
+	Cc.env.date = function(fmt, tt) return os.date(fmt, tt or At(2027, 1, 7)) end
+	x.scripts.OnShow(x)
+	x.scripts.OnUpdate(x, XM.every)
+	ok(not x.art.shown, "gone after 6 January")
+	Cc.env.date = realDate
+	ok(not has(Cc.prints, "Christmas picture"), "no errors with the Christmas picture")
+end)()
+
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })
 Advance(30)

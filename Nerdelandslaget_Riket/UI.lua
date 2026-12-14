@@ -2156,12 +2156,129 @@ function J.Attach()
 		end
 	end
 	Safe("merge the guild chat", CO.Attach, host)
+	Safe("hang up the Christmas picture", UI.Xmas, host)
 	J.PlaceTabs()
 end
 
 R.On("ADDON_LOADED", function(name)
 	if name == "Blizzard_Communities" then Safe("add its tabs", J.Attach) end
 end)
+
+---------------------------------------------------------------------------
+-- Christmas: Stian Blipp, GM, in a Santa hat, in the empty space under the window's list of
+-- guild and communities, from 1 December to 6 January. The picture is media/jul.tga: every
+-- frame of his GIF in rows (tools/jul_flipbook.ps1 makes it), played by moving the texture's
+-- corners. The frame is Riket's own, on top of the list. It reads where the list's last entry
+-- ends and keeps below it: smaller where there is less room, hidden where there is too little.
+---------------------------------------------------------------------------
+
+-- The flipbook in media/jul.tga, as tools/jul_flipbook.ps1 printed it.
+local XMAS = {
+	file = "jul", sheetW = 2048, sheetH = 256, frameW = 256, frameH = 255, cols = 8, frames = 6, delay = 0.23,
+	size = 150,       -- the picture's width in the window; its height follows the frame's
+	margin = 12,      -- room kept to the list's last entry and to its bottom edge
+	minScale = 0.6,   -- smaller than this it isn't shown
+	every = 0.5,      -- how often it looks again at where the list ends
+}
+UI.XMAS = XMAS
+
+-- 1 December to 6 January, by the player's own clock.
+function UI.IsChristmas(t)
+	local d = date("*t", t or time())
+	return d.month == 12 or (d.month == 1 and d.day <= 6)
+end
+
+-- The corners of frame i (from 1) in the sheet.
+function UI.XmasCoords(i)
+	local col, row = (i - 1) % XMAS.cols, math.floor((i - 1) / XMAS.cols)
+	local l, t = col * XMAS.frameW / XMAS.sheetW, row * XMAS.frameH / XMAS.sheetH
+	return l, l + XMAS.frameW / XMAS.sheetW, t, t + XMAS.frameH / XMAS.sheetH
+end
+
+-- The picture's scale between top (where the list's last entry ends) and bottom (the list's
+-- bottom edge), or nil when there isn't room.
+function UI.XmasScale(top, bottom)
+	if type(top) ~= "number" or type(bottom) ~= "number" then return nil end
+	local h = XMAS.size * XMAS.frameH / XMAS.frameW
+	local s = math.min(1, (top - bottom - 2 * XMAS.margin) / h)
+	return s >= XMAS.minScale and s or nil
+end
+
+-- The lowest bottom edge among the shown frames in ... (no table: this runs twice a second).
+local function LowestShown(lowest, ...)
+	for i = 1, select("#", ...) do
+		local f = select(i, ...)
+		if IsTable(f) and R.Plain(f:IsShown()) == true then
+			local b = R.Plain(f:GetBottom())
+			if type(b) == "number" and (lowest == nil or b < lowest) then lowest = b end
+		end
+	end
+	return lowest
+end
+
+-- Puts the picture in the room under the list's entries, or hides it. Only reads the list.
+function UI.PlaceXmas(x)
+	local list, art = x.list, x.art
+	local box = list.ScrollBox
+	local target = IsTable(box) and box.ScrollTarget
+	local top = x.on and IsTable(target) and LowestShown(nil, target:GetChildren()) or nil
+	local bottom = top and R.Plain(list:GetBottom())
+	local s = UI.XmasScale(top, bottom)
+	if not s then
+		x.top = nil
+		if art:IsShown() then art:Hide() end
+		return
+	end
+	if top ~= x.top or bottom ~= x.bottom then
+		x.top, x.bottom = top, bottom
+		if not x.loaded then x.loaded = true art:SetTexture(R.MEDIA .. XMAS.file) end
+		art:SetSize(XMAS.size * s, XMAS.size * XMAS.frameH / XMAS.frameW * s)
+		art:ClearAllPoints()
+		art:SetPoint("CENTER", list, "BOTTOM", 1, (top - bottom) / 2)
+	end
+	if not art:IsShown() then art:Show() end
+end
+
+-- The next frame of the GIF when its time has come; the place twice a second.
+local function XmasUpdate(x, elapsed)
+	if not x.on then return end
+	elapsed = R.Plain(elapsed) or 0
+	x.wait = x.wait - elapsed
+	if x.wait <= 0 then
+		x.wait = XMAS.every
+		UI.PlaceXmas(x)
+	end
+	if XMAS.frames < 2 or not x.art:IsShown() then return end
+	x.t = (x.t + elapsed) % (XMAS.frames * XMAS.delay)
+	local i = math.floor(x.t / XMAS.delay) + 1
+	if i ~= x.frame then
+		x.frame = i
+		x.art:SetTexCoord(UI.XmasCoords(i))
+	end
+end
+
+-- Each time the window opens: Christmas or not, by today's date.
+local function XmasShown(x)
+	x.on = UI.IsChristmas()
+	x.wait, x.top = 0, nil
+	if not x.on then x.art:Hide() end
+end
+
+function UI.Xmas(host)
+	local list = IsTable(host) and host.CommunitiesList
+	if UI.xmas or not IsTable(list) then return end
+	local x = CreateFrame("Frame", "NLRiketXmas", list)
+	x:SetAllPoints(list)
+	x:SetFrameLevel((R.Plain(list:GetFrameLevel()) or 0) + 10)
+	x.list, x.t, x.frame = list, 0, 1
+	x.art = x:CreateTexture(nil, "ARTWORK")
+	x.art:SetTexCoord(UI.XmasCoords(1))
+	x.art:Hide()
+	x:SetScript("OnShow", XmasShown)
+	x:SetScript("OnUpdate", XmasUpdate)
+	UI.xmas = x
+	XmasShown(x)
+end
 
 ---------------------------------------------------------------------------
 -- The guild chat in the guild window, merged. While the window shows the guild's own chat,

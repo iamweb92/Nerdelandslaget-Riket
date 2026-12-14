@@ -56,6 +56,8 @@ Other files:
   - `curseforge_upload.py`: used by CI.
   - `lfg_icon.py`: draws `media/lfg128.tga`.
   - `make_round.py`: draws the NL icons.
+  - `jul_flipbook.ps1`: makes `media/jul.tga` (Stian Blipp's Christmas GIF, every frame in a
+    row) and prints the numbers for `XMAS` in UI.lua. Shown 1 December to 6 January.
 
 ## Commands
 
