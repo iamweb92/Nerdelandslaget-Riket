@@ -2167,14 +2167,14 @@ end)
 ---------------------------------------------------------------------------
 -- Christmas: Stian Blipp, GM, in a Santa hat, in the empty space under the window's list of
 -- guild and communities, from 1 December to 6 January. The picture is media/jul.tga: every
--- frame of his GIF in rows (tools/jul_flipbook.ps1 makes it), played by moving the texture's
--- corners. The frame is Riket's own, on top of the list. It reads where the list's last entry
+-- frame of his GIF round in a gold ring, in rows (tools/jul_flipbook.ps1 -Round makes it),
+-- played by moving the texture's corners. The frame is Riket's own, on top of the list. It reads where the list's last entry
 -- ends and keeps below it: smaller where there is less room, hidden where there is too little.
 ---------------------------------------------------------------------------
 
 -- The flipbook in media/jul.tga, as tools/jul_flipbook.ps1 printed it.
 local XMAS = {
-	file = "jul", sheetW = 2048, sheetH = 256, frameW = 256, frameH = 255, cols = 8, frames = 6, delay = 0.23,
+	file = "jul", sheetW = 2048, sheetH = 256, frameW = 256, frameH = 256, cols = 8, frames = 6, delay = 0.23,
 	size = 150,       -- the picture's width in the window; its height follows the frame's
 	margin = 12,      -- room kept to the list's last entry and to its bottom edge
 	minScale = 0.6,   -- smaller than this it isn't shown

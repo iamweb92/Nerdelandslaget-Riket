@@ -2055,6 +2055,12 @@ end)()
 		"Christmas lasts from 1 December to 6 January")
 	ok(not UIx.IsChristmas(At(2026, 11, 30)) and not UIx.IsChristmas(At(2027, 1, 7)) and not UIx.IsChristmas(At(2026, 7, 1)),
 		"and not outside it")
+	local tga = assert(io.open(DIR .. "/media/" .. XM.file .. ".tga", "rb")):read(18)
+	local tw, th = tga:byte(13) + 256 * tga:byte(14), tga:byte(15) + 256 * tga:byte(16)
+	ok(tga:byte(3) == 2 and tga:byte(17) == 32 and tw == XM.sheetW and th == XM.sheetH,
+		"media/jul.tga is the sheet UI.lua thinks it is (" .. tw .. " x " .. th .. ", 32 bits)")
+	ok(XM.cols * XM.frameW <= tw and math.ceil(XM.frames / XM.cols) * XM.frameH <= th, "and holds every frame")
+	ok(XM.frameW == XM.frameH, "the frames are round: as tall as wide")
 	local l, r, t, b = UIx.XmasCoords(XM.cols + 2)
 	local fw, fh = XM.frameW / XM.sheetW, XM.frameH / XM.sheetH
 	ok(math.abs(l - fw) + math.abs(r - 2 * fw) + math.abs(t - fh) + math.abs(b - 2 * fh) < 1e-9, "the frames go row by row through the sheet")
