@@ -2065,8 +2065,8 @@ end)()
 	x.scripts.OnUpdate(x, 1)
 	ok(not x.art.shown and x.art.file == nil, "not in November (its texture not even loaded)")
 
-	local realDate = Cc.env.date
-	Cc.env.date = function(fmt, tt) return os.date(fmt, tt or At(2026, 12, 14)) end
+	local realTime = Cc.env.time   -- (Riket asks the date of time(): the clock is set for the window to open)
+	Cc.env.time = function() return At(2026, 12, 14) end
 	x.scripts.OnShow(x)   -- the window opens in December
 	x.scripts.OnUpdate(x, 0.01)
 	local h = XM.size * XM.frameH / XM.frameW
@@ -2098,11 +2098,11 @@ end)()
 	x.scripts.OnUpdate(x, XM.every)
 	ok(x.art.shown, "back when there is room again")
 
-	Cc.env.date = function(fmt, tt) return os.date(fmt, tt or At(2027, 1, 7)) end
+	Cc.env.time = function() return At(2027, 1, 7) end
 	x.scripts.OnShow(x)
 	x.scripts.OnUpdate(x, XM.every)
 	ok(not x.art.shown, "gone after 6 January")
-	Cc.env.date = realDate
+	Cc.env.time = realTime
 	ok(not has(Cc.prints, "Christmas picture"), "no errors with the Christmas picture")
 end)()
 
