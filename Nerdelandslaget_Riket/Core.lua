@@ -424,6 +424,13 @@ function R.Send(text, key, canWait, dist)
 	q[#q + 1] = m
 end
 
+-- Drops a message still waiting with that key (one that no longer holds).
+function R.Unsend(key)
+	for i = #queue, 1, -1 do
+		if queue[i].key == key then table.remove(queue, i) end
+	end
+end
+
 local handlers = {}
 function R.Handle(kind, fn) handlers[kind] = fn end
 
@@ -527,11 +534,21 @@ end
 local NONE = {}
 local function RosterInBG() return ns.Members and ns.Members.inBG or NONE end
 
+-- The roster is read every two minutes or so, so its zone can be old: it counts only for a
+-- member we haven't heard on the channel since the last hello (nothing gets out of a
+-- battleground onto the channel; out of one, the first thing Riket does is say hello).
+local function RosterSaysBG(name, now)
+	if not RosterInBG()[name] then return false end
+	local p = R.peers[name]
+	return not p or now - p.t > R.HELLO_EVERY + 15
+end
+
 -- Is this member of our guild in a battleground: said so lately, or the roster says so?
 function R.InBGNow(name)
+	local now = time()
 	local t = R.bgMates[name]
-	if t and time() - t <= R.PEER_FOR then return true end
-	return RosterInBG()[name] == true
+	if t and now - t <= R.PEER_FOR then return true end
+	return RosterSaysBG(name, now)
 end
 
 -- Is anyone else with Riket in our guild in a battleground (so our relay passes lines on)?
@@ -544,7 +561,7 @@ function R.BGMateOnline()
 	if not R.db then return false end
 	local me = R.Me()
 	for name in pairs(RosterInBG()) do
-		if name ~= me and R.db.discords[name] then return true end
+		if name ~= me and R.db.discords[name] and RosterSaysBG(name, now) then return true end
 	end
 	return false
 end
@@ -961,7 +978,9 @@ end
 local started = false
 R.On("PLAYER_ENTERING_WORLD", function()
 	-- Into a battleground or out of one: say so at once, not at the next hello.
+	-- (A B the game kept back in there is dropped: sent now, it could come after our hello.)
 	local bg = R.InBG()
+	if not bg and R.wasInBG then R.Unsend("B") end
 	if R.ready and (bg or R.wasInBG) then R.Hello() end
 	R.wasInBG = bg
 	if started then return end

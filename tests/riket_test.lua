@@ -530,7 +530,10 @@ function Meter.Bench(minutes, mode)   -- mode: nil, "bg" (10 in a battleground),
 	local Y = Client("Abel Aas", "Nerdeklanen" .. tag, { roster = Roster("Klan", "Abel Aas") })
 	if short then X.R.db.features.shortNames = true end
 	local peers = {}
-	for i = 2, 31 do peers[#peers + 1] = { ("Benk Number%03d"):format(i), "Nerdebenken" .. tag } end
+	for i = 2, 31 do peers[#peers + 1] = { ("Benk Number%03d"):format(i), "Nerdebenken" .. tag, inBG = bg and i <= 11 } end
+	for _, p in ipairs(peers) do   -- (those in the battleground: known to have Riket from before; silent on the channel)
+		if p.inBG then X.R.db.discords[p[1]] = p[1]:gsub(" ", ""):lower() end
+	end
 	for i = 2, 31 do peers[#peers + 1] = { ("Klan Number%03d"):format(i), "Nerdeklanen" .. tag } end
 	local hellos, turns, others = 0, 0, 0
 	Schedule(now + 3, function()   -- another guild's /g, from its relay
@@ -541,6 +544,7 @@ function Meter.Bench(minutes, mode)   -- mode: nil, "bg" (10 in a battleground),
 		hellos = hellos + 1
 		local k = hellos % #peers + 1
 		local p = peers[k]
+		if p.inBG then return end
 		local function Say(text) X.Fire("CHAT_MSG_ADDON", "NLRIKET1", text, "CHANNEL", p[1] .. "-Realm") end
 		Say("H;" .. p[2] .. ";1.12.0;" .. p[1]:gsub(" ", ""):lower())
 		if (math.floor(hellos / #peers) + k) % 5 == 0 then
@@ -2171,18 +2175,36 @@ end)()
 	Advance(5)
 	ok(ACount(Be) == 1 and Count(Al, "alle ute") == 1, "nothing is passed on when nobody is in a battleground")
 
-	-- The game keeps addons quiet in the battleground: the zone in the roster tells Beta.
+	-- The game keeps addons quiet in the battleground: the zone in the roster tells Beta, once
+	-- Alfa's last hello is older than a hello's time (the roster can be two minutes old).
 	Al.instance, Al.lockdown = "pvp", true
 	Al.Fire("PLAYER_ENTERING_WORLD")
 	bgRoster[1][9] = "Alterac Valley"
 	Be.Fire("GUILD_ROSTER_UPDATE")
 	Advance(3)
+	ok(Be.R.Relay("Nerdebg") == "Bg Alfa", "at first her hello a moment ago counts over the roster")
+	Advance(80)
 	ok(Be.R.bgMates["Bg Alfa"] == nil, "(Alfa couldn't say so)")
-	ok(Be.R.IAmRelay(), "the roster's zone keeps Alfa out of the relay")
+	ok(Be.R.IAmRelay(), "then the roster's zone keeps Alfa out of the relay")
+	local before = ACount(Be)
 	Ga.env.C_ChatInfo.SendChatMessage("stille BG", "GUILD")
 	Advance(5)
-	ok(Count(Al, "stille BG") == 1, "the roster's zone is enough to pass lines on")
-	Al.instance, Al.lockdown, bgRoster[1][9] = nil, nil, nil
+	ok(Count(Al, "stille BG") == 1 and ACount(Be) == before + 1, "the roster's zone is enough to pass lines on")
+
+	-- Out again while the roster still says Alterac Valley: her hello counts, so one relay, and
+	-- the B kept back in the battleground is never sent.
+	Al.instance, Al.lockdown = nil, nil
+	Al.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	ok(Be.R.Relay("Nerdebg") == "Bg Alfa" and Al.R.IAmRelay() and not Be.R.IAmRelay(), "out again, her hello counts though the roster still says Alterac Valley: one relay")
+	local staleB = false
+	for i = #Al.sent, 1, -1 do if Al.sentAt[i] < now - 3 then break end if Al.sent[i]:sub(1, 2) == "B;" then staleB = true end end
+	ok(not staleB, "the B kept back in the battleground is dropped, not sent once out")
+	before = ACount(Be)
+	Ga.env.C_ChatInfo.SendChatMessage("ute igjen", "GUILD")
+	Advance(5)
+	ok(ACount(Be) == before and Count(Al, "ute igjen") == 1, "and nothing is passed on")
+	bgRoster[1][9] = nil
 	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
 end)()
 
@@ -2239,7 +2261,7 @@ ok(E.R.ready and E.R.ChannelID() == nil, "a client without the channel still sta
 	for _, o in ipairs(clients) do o.joined, o.loaded = false, false end   -- (the first bench's clients leave)
 	local g = Meter.Bench(3, "both")
 	print(g.text)
-	-- (the first lines come before X has heard the 10 say hello: it doesn't know they have Riket yet)
+	-- (the first lines come before X is ready and has read the roster)
 	ok(g.passedOn >= g.otherLines - 8 and g.passedOn <= g.otherLines, ("the other guilds' lines are passed on, once (%d of %d)"):format(g.passedOn, g.otherLines))
 	ok(g.shortShown, "the chat says [NL 2]")
 	ok(g.draws <= 10, "no more redraws (" .. g.draws .. ")")
