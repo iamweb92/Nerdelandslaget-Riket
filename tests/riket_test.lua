@@ -2182,7 +2182,7 @@ end)()
 	Advance(5)
 	ok(has(Lines(S2), "[Nerdelandslaget IV] |Hplayer:Short One"), "the whole name in chat while off")
 
-	S2.env.ToggleGuildFrame()
+	S2.ns.UI.Open(1)
 	local check = S2.ns.UI.featuresPanel and S2.ns.UI.featuresPanel.checks.shortNames
 	ok(check and check.label.text == "NL 1 and NL 2 in chat", "a tick for it among the special features")
 	check.checked = true
