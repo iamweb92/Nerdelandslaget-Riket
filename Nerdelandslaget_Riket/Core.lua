@@ -414,7 +414,8 @@ end
 function R.Send(text, key, canWait, dist)
 	if not R.ready then return end
 	local q = canWait and later or queue
-	local m = { text = R.Cut(text, R.MAX_BYTES), key = key, dist = dist }
+	local m = { text = R.Cut(text, R.MAX_BYTES), key = key }
+	if dist then m.dist = dist end   -- (a field more in the constructor would make every message bigger)
 	if key then
 		for i, w in ipairs(q) do
 			if w.key == key then q[i] = m return end
