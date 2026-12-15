@@ -1502,11 +1502,14 @@ UI.FEATURES = {
 		tip = "Two columns in Members: each nerd's average item level and GearScore. Only players with Riket have them." },
 	{ key = "jOpensRiket", label = "J opens Riket",
 		tip = "The guild window opens on Riket's page (Members at first) instead of Blizzard's guild chat." },
+	{ key = "shortNames", label = "NL 1 and NL 2 in chat",
+		tip = "The other guilds' chat lines say [NL 1], [NL 2] and so on instead of the whole guild name." },
 }
 
 function UI.SetFeature(key, on)
 	R.db.features[key] = on and true or false
 	if key == "gear" and pages[PAGE_MEMBERS] and pages[PAGE_MEMBERS]:IsShown() then pages[PAGE_MEMBERS]:Refresh() end
+	if key == "shortNames" and CO.smf and CO.box and CO.box:IsShown() then CO.Fill() end
 end
 
 -- Discord verification (Verify.lua): below the ticks, for the guild master and rank 1 of each
@@ -2299,7 +2302,7 @@ function CO.Text(guild, name, text, class, t, raw)
 		local ok, s = pcall(BetterDate, CHAT_TIMESTAMP_FORMAT, math.floor(t))
 		if ok and type(s) == "string" then stamp = s end
 	end
-	local tag = (guild and guild ~= R.MyGuild()) and ("|cffffd100[" .. guild .. "]|r ") or ""
+	local tag = (guild and guild ~= R.MyGuild()) and ("|cffffd100[" .. Chat.Short(guild) .. "]|r ") or ""
 	return stamp .. tag .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
 end
 

@@ -68,7 +68,7 @@ local DEFAULTS = {
 	memberOffline = false, -- the Members list shows members who are offline too
 	-- Special features, each off until ticked (the button in the guild window's top bar).
 	-- Gear is shared with the others either way; the tick only shows the columns.
-	features = { gear = false, jOpensRiket = false },
+	features = { gear = false, jOpensRiket = false, shortNames = false },
 	verifyOn = {},         -- [guild] = { on, t = when set, by = who }: Discord verification, off until set
 	proofs = {},           -- [name] = { id, discord, t, code }: Discord codes checked against the bot's key
 	revoked = {},          -- [name] = when: the admin took back that player's codes from then and older

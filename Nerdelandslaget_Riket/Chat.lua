@@ -32,8 +32,18 @@ local function PlayerLink(name)
 	return "|Hplayer:" .. name .. "|h[" .. (class and R.ClassName(name, class) or name) .. "]|h"
 end
 
+-- A guild's name as the chat shows it. With the special feature "shortNames": Nerdelandslaget is
+-- NL 1, Nerdelandslaget II NL 2, and so on up to X; every other guild keeps its name.
+local ROMAN = { I = 1, II = 2, III = 3, IV = 4, V = 5, VI = 6, VII = 7, VIII = 8, IX = 9, X = 10 }
+function Chat.Short(guild)
+	if not (R.db and type(R.db.features) == "table" and R.db.features.shortNames == true) then return guild end
+	if guild == "Nerdelandslaget" then return "NL 1" end
+	local n = ROMAN[guild:match("^Nerdelandslaget (%u+)$") or ""]
+	return n and ("NL " .. n) or guild
+end
+
 function Chat.Format(guild, author, text)
-	return "[" .. guild .. "] " .. PlayerLink(author) .. ": " .. Chat.SafeText(text)
+	return "[" .. Chat.Short(guild) .. "] " .. PlayerLink(author) .. ": " .. Chat.SafeText(text)
 end
 
 function Chat.Color()
