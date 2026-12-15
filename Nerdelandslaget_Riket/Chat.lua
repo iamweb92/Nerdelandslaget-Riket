@@ -35,11 +35,19 @@ end
 -- A guild's name as the chat shows it. With the special feature "shortNames": Nerdelandslaget is
 -- NL 1, Nerdelandslaget II NL 2, and so on up to X; every other guild keeps its name.
 local ROMAN = { I = 1, II = 2, III = 3, IV = 4, V = 5, VI = 6, VII = 7, VIII = 8, IX = 9, X = 10 }
+local shortOf = {}   -- [guild] = its short name (the guild window draws up to 500 lines at once)
+Chat.shortCount = 0
 function Chat.Short(guild)
 	if not (R.db and type(R.db.features) == "table" and R.db.features.shortNames == true) then return guild end
-	if guild == "Nerdelandslaget" then return "NL 1" end
-	local n = ROMAN[guild:match("^Nerdelandslaget (%u+)$") or ""]
-	return n and ("NL " .. n) or guild
+	local s = shortOf[guild]
+	if not s then
+		local n = guild == "Nerdelandslaget" and 1 or ROMAN[guild:match("^Nerdelandslaget (%u+)$") or ""]
+		s = n and ("NL " .. n) or guild
+		if next(shortOf) and #guild > 0 and Chat.shortCount > 50 then shortOf, Chat.shortCount = {}, 0 end   -- (made-up guild names)
+		shortOf[guild] = s
+		Chat.shortCount = Chat.shortCount + 1
+	end
+	return s
 end
 
 function Chat.Format(guild, author, text)

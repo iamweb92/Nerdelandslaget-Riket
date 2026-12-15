@@ -401,7 +401,7 @@ local function Client(name, guild, opts)
 			c.sentAt = c.sentAt or {}
 			c.sentAt[#c.sent] = now
 			for _, o in ipairs(clients) do
-				if o.loaded and ((dist == "CHANNEL" and o.joined and not o.instance and not c.instance) or (dist == "GUILD" and o.guild == c.guild)) then
+				if o.loaded and ((dist == "CHANNEL" and c.joined and o.joined and not o.instance and not c.instance) or (dist == "GUILD" and o.guild == c.guild)) then
 					o.Fire("CHAT_MSG_ADDON", prefix, text, dist, name .. "-CAMWOWEU5Realm2PvP")
 				end
 			end
@@ -509,23 +509,34 @@ end
 -- then; and the game updates the roster every 20 seconds, someone logging on or off at every
 -- other update. First with the guild window closed, then open on Members, offline players shown.
 -- BENCH=<minutes> runs only this and prints it; the test below runs it shorter.
-function Meter.Bench(minutes)
+-- bg: 10 of X's guild with Riket are in Alterac Valley (so X, the relay, passes the other guilds'
+-- lines on to GUILD); short: X shows NL 1/NL 2 in chat. Always a line from another guild every
+-- 10 seconds.
+function Meter.Bench(minutes, mode)   -- mode: nil, "bg" (10 in a battleground), "short" (NL names) or "both"
+	local bg, short = mode == "bg" or mode == "both", mode == "short" or mode == "both"
+	local tag = ({ bg = " II", short = " III", both = " IV" })[mode or ""] or ""
 	local RANK_NAMES = { "Officer", "Veteran", "Member", "Fersking" }
 	local function Roster(prefix, me)
 		local r = { { me, 60, "WARRIOR", true, 0, "Guild Master" } }
 		for i = 2, 500 do
 			local on = i <= 300
 			r[i] = { ("%s Number%03d"):format(prefix, i), 10 + i % 51, i % 2 == 0 and "MAGE" or "WARRIOR", on, 1 + i % 4,
-				RANK_NAMES[1 + i % 4], i % 3 == 0 and ("Alt of " .. prefix .. " " .. i) or nil, (not on) and (i % 28) or nil }
+				RANK_NAMES[1 + i % 4], i % 3 == 0 and ("Alt of " .. prefix .. " " .. i) or nil, (not on) and (i % 28) or nil,
+				(bg and prefix == "Benk" and i <= 11) and "Alterac Valley" or nil }
 		end
 		return r
 	end
-	local X = Client("Aaron Abel", "Nerdebenken", { roster = Roster("Benk", "Aaron Abel") })
-	local Y = Client("Abel Aas", "Nerdeklanen", { roster = Roster("Klan", "Abel Aas") })
+	local X = Client("Aaron Abel", "Nerdebenken" .. tag, { roster = Roster("Benk", "Aaron Abel") })
+	local Y = Client("Abel Aas", "Nerdeklanen" .. tag, { roster = Roster("Klan", "Abel Aas") })
+	if short then X.R.db.features.shortNames = true end
 	local peers = {}
-	for i = 2, 31 do peers[#peers + 1] = { ("Benk Number%03d"):format(i), "Nerdebenken" } end
-	for i = 2, 31 do peers[#peers + 1] = { ("Klan Number%03d"):format(i), "Nerdeklanen" } end
-	local hellos, turns = 0, 0
+	for i = 2, 31 do peers[#peers + 1] = { ("Benk Number%03d"):format(i), "Nerdebenken" .. tag } end
+	for i = 2, 31 do peers[#peers + 1] = { ("Klan Number%03d"):format(i), "Nerdeklanen" .. tag } end
+	local hellos, turns, others = 0, 0, 0
+	Schedule(now + 3, function()   -- another guild's /g, from its relay
+		others = others + 1
+		X.Fire("CHAT_MSG_ADDON", "NLRIKET1", "C;Nerdelandslaget II;Klan Number007;linje " .. others, "CHANNEL", "Klan Number002-Realm")
+	end, 10)
 	Schedule(now + 1, function()   -- a hello a second: each of the 60 once a minute
 		hellos = hellos + 1
 		local k = hellos % #peers + 1
@@ -574,9 +585,14 @@ function Meter.Bench(minutes)
 	mp.Refresh = function(...) draws = draws + 1 return refresh(...) end
 	b.openKB, b.openMS = Measure(minutes)
 	b.draws, b.listed = draws / minutes, #mp.list.items
-	b.text = ("garbage a minute for one client, two guilds of 500 (300 online): window closed %d KB, %.1f ms of Lua;"
-		.. " open on Members (offline shown, %d listed) %d KB, %.1f ms, %.1f redraws"):format(b.closedKB, b.closedMS, b.listed,
-		b.openKB, b.openMS, b.draws)
+	b.passedOn, b.otherLines = 0, 0
+	for _, e in ipairs(X.R.db.chatLog) do if e.o then b.otherLines = b.otherLines + 1 end end   -- (every line from the other guilds)
+	for _, t in ipairs(X.sent) do if t:sub(1, 2) == "A;" then b.passedOn = b.passedOn + 1 end end
+	b.shortShown = has(Lines(X), "[NL 2] |Hplayer:Klan Number007")
+	b.text = ((mode and ("[" .. mode .. "] ") or "")
+		.. "garbage a minute for one client, two guilds of 500 (300 online): window closed %d KB, %.1f ms of Lua;"
+		.. " open on Members (offline shown, %d listed) %d KB, %.1f ms, %.1f redraws; %d of %d lines passed on"):format(b.closedKB, b.closedMS, b.listed,
+		b.openKB, b.openMS, b.draws, b.passedOn, b.otherLines)
 	return b
 end
 if os.getenv("BENCH") then
@@ -2215,6 +2231,20 @@ ok(E.R.ready and E.R.ChannelID() == nil, "a client without the channel still sta
 	ok(b.listed > 900, "the Members page lists everyone (" .. b.listed .. ")")
 	ok(b.draws <= 10, "a few redraws a minute, not one for every message (" .. b.draws .. ")")
 	ok(b.openKB < 1000, ("the open window makes little garbage: %d KB a minute"):format(b.openKB))
+	ok(b.passedOn == 0 and not b.shortShown, "nobody in a battleground: nothing passed on, whole guild names")
+
+	-- The same with 10 of the guild in a battleground and NL names on (1.12). The bench's garbage
+	-- varies by a third from run to run either way (the same bench again, with neither, gave
+	-- 217 and 369 KB), so: within the limits the plain bench is held to.
+	for _, o in ipairs(clients) do o.joined, o.loaded = false, false end   -- (the first bench's clients leave)
+	local g = Meter.Bench(3, "both")
+	print(g.text)
+	-- (the first lines come before X has heard the 10 say hello: it doesn't know they have Riket yet)
+	ok(g.passedOn >= g.otherLines - 8 and g.passedOn <= g.otherLines, ("the other guilds' lines are passed on, once (%d of %d)"):format(g.passedOn, g.otherLines))
+	ok(g.shortShown, "the chat says [NL 2]")
+	ok(g.draws <= 10, "no more redraws (" .. g.draws .. ")")
+	ok(g.openKB < 1000 and g.closedKB < 1000, ("battlegrounds and NL names: little garbage, %d KB a minute open, %d closed"):format(g.openKB, g.closedKB))
+	ok(g.openMS < b.openMS * 1.5 + 10, ("nor time: %.1f ms of Lua a minute, %.1f without"):format(g.openMS, b.openMS))
 end)()
 
 print(("%d/%d checks passed"):format(checks - fails, checks))

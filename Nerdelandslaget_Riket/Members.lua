@@ -28,6 +28,7 @@ M.OFFLINE_PARTS_MAX = 40  -- about 280 members, the most recent
 M.NOTE_PARTS_MAX = 16     -- about 90 guild notes, online members' first, then the most recent
 
 M.guilds = {}        -- [guild] = { list = { { name, level, class, zone, rank, rankIndex } }, online, members, t, own, ranks, stamp, from }
+M.inBG = {}          -- [name] = true: online members of our guild in a battleground, as the roster says
 M.rev = 0            -- counts the changes to the guilds' lists (see Index below)
 local assembling = {} -- [guild] = { stamp, from, parts, got, n }
 local rankNames = {}  -- [guild] = { [index] = name }, from N
@@ -211,6 +212,7 @@ function M.ReadOwn()
 	local changed = e.members ~= total
 	local list, offline, nOn, nOff = e.list, e.offline, 0, 0
 	for k in pairs(rankScratch) do rankScratch[k] = nil end
+	for k in pairs(M.inBG) do M.inBG[k] = nil end
 	for i = 1, total do
 		local ok, name, rank, rankIndex, level, _, zone, note, officer, online, _, class = pcall(GetGuildRosterInfo, i)
 		name = ok and R.Name(Plain(name))
@@ -231,6 +233,7 @@ function M.ReadOwn()
 			if Plain(online) then
 				where = "on"
 				c = Put(m, "zone", Plain(zone)) or c
+				if m.zone and R.BG_ZONES[m.zone] then M.inBG[name] = true end
 				m.days = nil
 				nOn = nOn + 1
 				list[nOn] = m

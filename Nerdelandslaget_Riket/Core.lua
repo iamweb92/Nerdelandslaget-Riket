@@ -522,20 +522,16 @@ function R.InBG()
 	return Plain(inside) == true and (kind == "pvp" or kind == "arena")
 end
 
-local function OwnOnline()
-	local M = ns.Members
-	local own = M and M.guilds and M.guilds[R.MyGuild() or ""]
-	return own and own.own and own.list or nil
-end
+-- (Members keeps who the roster puts in a battleground, as it reads the roster: asked here for
+-- every chat line, it costs a lookup, not a walk through the guild.)
+local NONE = {}
+local function RosterInBG() return ns.Members and ns.Members.inBG or NONE end
 
 -- Is this member of our guild in a battleground: said so lately, or the roster says so?
 function R.InBGNow(name)
 	local t = R.bgMates[name]
 	if t and time() - t <= R.PEER_FOR then return true end
-	for _, m in ipairs(OwnOnline() or {}) do
-		if m.name == name then return m.zone ~= nil and R.BG_ZONES[m.zone] == true end
-	end
-	return false
+	return RosterInBG()[name] == true
 end
 
 -- Is anyone else with Riket in our guild in a battleground (so our relay passes lines on)?
@@ -547,8 +543,8 @@ function R.BGMateOnline()
 	end
 	if not R.db then return false end
 	local me = R.Me()
-	for _, m in ipairs(OwnOnline() or {}) do
-		if m.zone and R.BG_ZONES[m.zone] and m.name ~= me and R.db.discords[m.name] then return true end
+	for name in pairs(RosterInBG()) do
+		if name ~= me and R.db.discords[name] then return true end
 	end
 	return false
 end
