@@ -291,7 +291,7 @@ local function Client(name, guild, opts)
 		local r = roster[i]
 		local note = (c.notes and c.notes[r[1]]) or r[7] or ""
 		local officer = (c.officerNotes and c.officerNotes[r[1]]) or ""
-		return r[1] .. "-CAMWOWEU5Realm2PvP", r[6] or "Member", r[5] or 3, r[2], "Class", "Stormwind", note, officer, r[4], 0, r[3],
+		return r[1] .. "-CAMWOWEU5Realm2PvP", r[6] or "Member", r[5] or 3, r[2], "Class", r[9] or "Stormwind", note, officer, r[4], 0, r[3],
 			0, 0, false, false, 0, (not opts.noGuid) and ("Player-1-" .. r[1]) or nil
 	end
 	env.GetGuildRosterLastOnline = function(i)
@@ -388,6 +388,9 @@ local function Client(name, guild, opts)
 		if h.shown then h:Hide() else h:Show() end
 	end
 	env.GetChannelName = function(n) if n == "NLRiketNet" and c.joined then return 5, n end return 0 end
+	-- c.instance = "pvp": in a battleground, cross-realm: the channel still has its number, but
+	-- nothing on it gets in or out (GUILD does)
+	env.IsInInstance = function() if c.instance then return true, c.instance end return false, "none" end
 	env.JoinTemporaryChannel = function(n) if not opts.noChannel then c.joined = true end end
 	env.C_ChatInfo = {
 		RegisterAddonMessagePrefix = function() end,
@@ -398,7 +401,7 @@ local function Client(name, guild, opts)
 			c.sentAt = c.sentAt or {}
 			c.sentAt[#c.sent] = now
 			for _, o in ipairs(clients) do
-				if o.loaded and ((dist == "CHANNEL" and o.joined) or (dist == "GUILD" and o.guild == c.guild)) then
+				if o.loaded and ((dist == "CHANNEL" and o.joined and not o.instance and not c.instance) or (dist == "GUILD" and o.guild == c.guild)) then
 					o.Fire("CHAT_MSG_ADDON", prefix, text, dist, name .. "-CAMWOWEU5Realm2PvP")
 				end
 			end
@@ -2110,6 +2113,61 @@ end)()
 	ok(not x.art.shown, "gone after 6 January")
 	Cc.env.time = realTime
 	ok(not has(Cc.prints, "Christmas picture"), "no errors with the Christmas picture")
+end)()
+
+-- Battlegrounds (1.12): cross-realm, the channel doesn't reach in there, GUILD does. Alfa (who
+-- sorts first, so the relay) goes into one; Beta becomes the relay, and passes the other guild's
+-- lines on to GUILD for Alfa.
+;(function()
+	local bgRoster = { { "Bg Alfa", 60, "WARRIOR", true }, { "Bg Beta", 60, "MAGE", true } }
+	local Al = Client("Bg Alfa", "Nerdebg", { roster = bgRoster })
+	local Be = Client("Bg Beta", "Nerdebg", { roster = bgRoster })
+	local Ga = Client("Bg Gamma", "Nerdebg II", {})
+	Advance(30)
+	ok(Be.R.Relay("Nerdebg") == "Bg Alfa", "before the battleground Alfa relays")
+	local function ACount(c) local k = 0 for _, t in ipairs(c.sent) do if t:sub(1, 2) == "A;" then k = k + 1 end end return k end
+	local function Count(c, pat) local k = 0 for _, l in ipairs(Lines(c)) do if l:find(pat, 1, true) then k = k + 1 end end return k end
+
+	Al.instance = "pvp"
+	Al.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	ok(Be.R.bgMates["Bg Alfa"] ~= nil, "Alfa says on GUILD that she is in a battleground")
+	ok(Be.R.IAmRelay() and Be.R.Relay("Nerdebg") == "Bg Beta", "Beta relays at once, not 150 seconds later")
+	ok(not Al.R.IAmRelay(), "nobody in a battleground relays, not even by her own count")
+
+	Ga.env.C_ChatInfo.SendChatMessage("hei til BG", "GUILD")
+	Advance(5)
+	ok(Count(Al, "hei til BG") == 1, "the other guild's line reaches Alfa in the battleground, once")
+	ok(Count(Be, "hei til BG") == 1, "Beta sees it once, not again from her own A")
+	ok(ACount(Be) == 1, "Beta passes it on once (" .. ACount(Be) .. ")")
+	ok(not Al.R.peers["Bg Beta"] or Al.R.peers["Bg Beta"].guild == "Nerdebg", "the line passed on doesn't make Beta a member of the other guild")
+
+	Al.env.C_ChatInfo.SendChatMessage("hilsen fra BG", "GUILD")
+	Advance(5)
+	ok(Count(Ga, "hilsen fra BG") == 1, "what Alfa writes in the battleground reaches the other guild through Beta")
+
+	-- Out again: Beta stops passing lines on, and Alfa relays again.
+	Al.instance = nil
+	Al.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	ok(Be.R.bgMates["Bg Alfa"] == nil and Be.R.Relay("Nerdebg") == "Bg Alfa", "out of the battleground Alfa is the relay again")
+	Ga.env.C_ChatInfo.SendChatMessage("alle ute", "GUILD")
+	Advance(5)
+	ok(ACount(Be) == 1 and Count(Al, "alle ute") == 1, "nothing is passed on when nobody is in a battleground")
+
+	-- The game keeps addons quiet in the battleground: the zone in the roster tells Beta.
+	Al.instance, Al.lockdown = "pvp", true
+	Al.Fire("PLAYER_ENTERING_WORLD")
+	bgRoster[1][9] = "Alterac Valley"
+	Be.Fire("GUILD_ROSTER_UPDATE")
+	Advance(3)
+	ok(Be.R.bgMates["Bg Alfa"] == nil, "(Alfa couldn't say so)")
+	ok(Be.R.IAmRelay(), "the roster's zone keeps Alfa out of the relay")
+	Ga.env.C_ChatInfo.SendChatMessage("stille BG", "GUILD")
+	Advance(5)
+	ok(Count(Al, "stille BG") == 1, "the roster's zone is enough to pass lines on")
+	Al.instance, Al.lockdown, bgRoster[1][9] = nil, nil, nil
+	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
 end)()
 
 -- Without the channel: falls back to GUILD (own guild only), no errors.
