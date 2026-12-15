@@ -33,10 +33,15 @@
 --   S;guild;on;when;by                    Discord verification (Verify.lua): on or off in that
 --   V;guild;part;parts;chunk              guild; a player's code signed by Riket's bot, in parts;
 --   U;name;when                           the admin taking a player's verification back
+--   B;guild                               I am in a battleground (1.12), on GUILD: the channel
+--                                         doesn't reach in there, GUILD does. Every minute.
+--   A;guild;author;text                   a C line our relay passes on, on GUILD, while someone of
+--                                         our guild is in a battleground
 --
 -- A guild's relay is its member with Riket whose name sorts first among those heard in the last
 -- 150 seconds. Only the relay repeats its guild's /g and roster, so every line crosses once
 -- (receivers drop a repeat within 20 seconds, in case two think they are the relay).
+-- A member in a battleground never relays: the channel doesn't reach in there.
 -- Nothing is verified: a message says what its sender says.
 -- WoW Forever runs Midnight's secret values: anything the game hands us is checked first.
 
@@ -359,7 +364,7 @@ end
 
 local function SendOne(m)
 	local dist, target = "GUILD", nil
-	local id = R.ChannelID()
+	local id = m.dist ~= "GUILD" and R.ChannelID()
 	if id then
 		dist, target = "CHANNEL", id
 	elseif not IsInGuild() then
@@ -405,11 +410,11 @@ local function Flush()
 end
 
 -- key: a newer message with the same key replaces one still waiting in the queue.
--- canWait: it goes after everything else (see `later`).
-function R.Send(text, key, canWait)
+-- canWait: it goes after everything else (see `later`). dist "GUILD": on GUILD, not the channel.
+function R.Send(text, key, canWait, dist)
 	if not R.ready then return end
 	local q = canWait and later or queue
-	local m = { text = R.Cut(text, R.MAX_BYTES), key = key }
+	local m = { text = R.Cut(text, R.MAX_BYTES), key = key, dist = dist }
 	if key then
 		for i, w in ipairs(q) do
 			if w.key == key then q[i] = m return end
@@ -500,14 +505,78 @@ function R.Heard(name, guild, version, discord)
 	if fresh then R.Changed("peer", name, guild) end
 end
 
+---------------------------------------------------------------------------
+-- Battlegrounds: cross-realm, so the channel doesn't reach in there; GUILD does. A member in one
+-- says so on GUILD (B), and our relay passes the other guilds' lines on to GUILD (A). When the
+-- game keeps addons quiet in there, the zone in the guild roster tells the relay instead.
+---------------------------------------------------------------------------
+
+R.BG_ZONES = { ["Alterac Valley"] = true, ["Warsong Gulch"] = true, ["Arathi Basin"] = true }
+R.bgMates = {}   -- [name] = when that member of our guild last said B
+
+function R.InBG()
+	if not IsInInstance then return false end
+	local ok, inside, kind = pcall(IsInInstance)
+	if not ok then return false end
+	kind = Plain(kind)
+	return Plain(inside) == true and (kind == "pvp" or kind == "arena")
+end
+
+local function OwnOnline()
+	local M = ns.Members
+	local own = M and M.guilds and M.guilds[R.MyGuild() or ""]
+	return own and own.own and own.list or nil
+end
+
+-- Is this member of our guild in a battleground: said so lately, or the roster says so?
+function R.InBGNow(name)
+	local t = R.bgMates[name]
+	if t and time() - t <= R.PEER_FOR then return true end
+	for _, m in ipairs(OwnOnline() or {}) do
+		if m.name == name then return m.zone ~= nil and R.BG_ZONES[m.zone] == true end
+	end
+	return false
+end
+
+-- Is anyone else with Riket in our guild in a battleground (so our relay passes lines on)?
+function R.BGMateOnline()
+	local now = time()
+	for name, t in pairs(R.bgMates) do
+		if now - t <= R.PEER_FOR then return true end
+		R.bgMates[name] = nil
+	end
+	if not R.db then return false end
+	local me = R.Me()
+	for _, m in ipairs(OwnOnline() or {}) do
+		if m.zone and R.BG_ZONES[m.zone] and m.name ~= me and R.db.discords[m.name] then return true end
+	end
+	return false
+end
+
+function R.SayInBG()
+	local g = R.MyGuild()
+	if g and R.ready and R.InBG() then R.Send("B;" .. g, "B", false, "GUILD") end
+end
+
+-- B;guild
+R.Handle("B", function(rest, who)
+	local g = R.CleanGuild((rest:match("^([^;]*)")))
+	if g and g == R.MyGuild() then
+		if not R.bgMates[who] then R.Log("in a battleground:", who) end
+		R.bgMates[who] = time()
+	end
+end)
+
 -- The name of a guild's relay: its member with Riket heard lately whose name sorts first (we
--- count ourselves for our own guild).
+-- count ourselves for our own guild). Nobody in a battleground relays.
 function R.Relay(guild)
 	local best
-	if guild == R.MyGuild() then best = R.Me() end
+	local mine = guild == R.MyGuild()
+	if mine and not R.InBG() then best = R.Me() end
 	local now = time()
 	for name, p in pairs(R.peers) do
-		if p.guild == guild and now - p.t <= R.PEER_FOR and (not best or name < best) then best = name end
+		if p.guild == guild and now - p.t <= R.PEER_FOR and (not best or name < best)
+			and not (mine and R.InBGNow(name)) then best = name end
 	end
 	return best
 end
@@ -549,11 +618,15 @@ end
 R.Handle("H", function(rest, who)
 	local f = R.Split(rest, 3) or R.Split(rest, 2)
 	if f then R.Heard(who, f[1], f[2], f[3]) end
+	R.bgMates[who] = nil   -- (nobody says hello in a battleground: out of it)
 end)
 
+-- (In a battleground only B: a hello there would make us the relay of a guild we can't reach.)
 function R.Hello()
 	local g = R.MyGuild()
-	if g then
+	if g and R.InBG() then
+		R.SayInBG()
+	elseif g then
 		R.lastHello = "H;" .. g .. ";" .. R.VERSION .. ";" .. (R.Discord() or "")
 		R.Send(R.lastHello, "H")
 		R.hellos = (R.hellos or 0) + 1
@@ -891,6 +964,10 @@ Start = function()
 end
 local started = false
 R.On("PLAYER_ENTERING_WORLD", function()
+	-- Into a battleground or out of one: say so at once, not at the next hello.
+	local bg = R.InBG()
+	if R.ready and (bg or R.wasInBG) then R.Hello() end
+	R.wasInBG = bg
 	if started then return end
 	started = true
 	C_Timer.After(10, function()

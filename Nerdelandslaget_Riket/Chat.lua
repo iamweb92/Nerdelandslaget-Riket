@@ -140,13 +140,14 @@ R.On("CHAT_MSG_GUILD", function(text, sender)
 	end
 end)
 
--- Another guild's /g, from its relay.
-R.Handle("C", function(rest, who)
+-- Another guild's /g: from its relay on the channel (C), or passed on by our relay on GUILD to
+-- those of us in a battleground (A; its sender is one of ours, not of that guild).
+local function Take(rest, who, passedOn)
 	local f = R.Split(rest, 3)
 	if not f then return end
 	local guild, author, text = R.CleanGuild(f[1]), f[2], f[3]
 	if not guild or guild == R.MyGuild() or author == "" or author:find("[|;]") or text == "" then return end
-	R.Heard(who, guild)
+	if not passedOn then R.Heard(who, guild) end
 	local key, now = author .. "\0" .. text, time()
 	if recent[key] and now - recent[key] < Chat.REPEAT_FOR then return end
 	if recentCount > 200 then
@@ -156,7 +157,12 @@ R.Handle("C", function(rest, who)
 	recent[key] = now
 	Log(guild, author, text, true)
 	Chat.ShowInChat(guild, author, text)
-end)
+	if not passedOn and R.ready and R.IAmRelay() and R.BGMateOnline() then
+		R.Send("A;" .. rest, nil, false, "GUILD")
+	end
+end
+R.Handle("C", function(rest, who) Take(rest, who, false) end)
+R.Handle("A", function(rest, who) Take(rest, who, true) end)
 
 -- Writes to our own /g (from the window's box: a key press, which the game asks for).
 function Chat.Say(text)
