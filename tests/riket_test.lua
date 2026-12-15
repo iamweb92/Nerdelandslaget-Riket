@@ -2170,6 +2170,37 @@ end)()
 	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
 end)()
 
+-- Special feature "NL 1 and NL 2 in chat" (1.12): the other guilds' lines say [NL n] instead of
+-- the whole name, in the chat windows and in the guild window's chat. Off at first.
+;(function()
+	local S1 = Client("Short One", "Nerdelandslaget IV", {})
+	local S2 = Client("Short Two", "Nerdealtslaget", {})
+	Advance(30)
+	local Short = S2.ns.Chat.Short
+	ok(S2.R.db.features.shortNames == false and Short("Nerdelandslaget II") == "Nerdelandslaget II", "off at first: the whole name")
+	S1.env.C_ChatInfo.SendChatMessage("kort navn av", "GUILD")
+	Advance(5)
+	ok(has(Lines(S2), "[Nerdelandslaget IV] |Hplayer:Short One"), "the whole name in chat while off")
+
+	S2.env.ToggleGuildFrame()
+	local check = S2.ns.UI.featuresPanel and S2.ns.UI.featuresPanel.checks.shortNames
+	ok(check and check.label.text == "NL 1 and NL 2 in chat", "a tick for it among the special features")
+	check.checked = true
+	check.scripts.OnClick(check)
+	ok(S2.R.db.features.shortNames == true, "ticking it keeps it")
+	ok(Short("Nerdelandslaget") == "NL 1" and Short("Nerdelandslaget II") == "NL 2" and Short("Nerdelandslaget X") == "NL 10",
+		"Nerdelandslaget is NL 1, Nerdelandslaget II NL 2 and so on")
+	ok(Short("Nerdealtslaget") == "Nerdealtslaget" and Short("Nerdelandslaget XI") == "Nerdelandslaget XI" and Short("Nerdelandslaget 2") == "Nerdelandslaget 2",
+		"every other guild keeps its name")
+	S1.env.C_ChatInfo.SendChatMessage("kort navn paa", "GUILD")
+	Advance(5)
+	ok(has(Lines(S2), "[NL 4] |Hplayer:Short One|h[") and has(Lines(S2), "kort navn paa"), "the chat windows say [NL 4]")
+	ok(S2.ns.UI.CO.Text("Nerdelandslaget II", "Cato Cobalt", "hei"):find("[NL 2]", 1, true), "and so does the guild window's chat")
+	ok(not S1.R.db.features.shortNames and S1.ns.UI.CO.Text("Nerdelandslaget II", "Cato Cobalt", "hei"):find("[Nerdelandslaget II]", 1, true),
+		"only for whoever ticked it")
+	for _, c in ipairs({ S1, S2 }) do c.loaded = false end
+end)()
+
 -- Without the channel: falls back to GUILD (own guild only), no errors.
 local E = Client("Eirik Edge", "Nerdelandslaget", { noChannel = true })
 Advance(30)
