@@ -2423,12 +2423,16 @@ function CO.Fill()
 	local own = (clubId and streamId) and Safe("read the guild chat", ClubLines, clubId, streamId) or nil
 	CO.clubMode = own ~= nil
 	local lines = {}
+	local since = R.bgSince   -- (in a battleground: our own lines since we went in from the log)
 	for i, l in ipairs(own or {}) do
-		l.i = i
-		lines[#lines + 1] = l
+		if not (since and l.t >= since) then
+			l.i = i
+			lines[#lines + 1] = l
+		end
 	end
 	for _, e in ipairs(R.db.chatLog) do
-		if e.o or not CO.clubMode then   -- the other guilds; our own too when the game's history isn't there
+		-- the other guilds; our own too when the game's history isn't there, or isn't kept up
+		if e.o or not CO.clubMode or (since and e.t >= since) then
 			lines[#lines + 1] = { t = e.t, guild = e.g, name = e.a, text = e.x, class = ClassOf(e.a), raw = e.p, i = #lines + 1 }
 		end
 	end
@@ -2444,16 +2448,17 @@ function CO.Fill()
 end
 
 -- A line from Riket's chat log as it comes: the other guilds' (our own come from the game's
--- message event below, unless the game's history isn't there).
+-- message event below, unless the game's history isn't there, or we are in a battleground,
+-- where the game doesn't keep it up: there our own come from the guild chat, through the log).
 function CO.Add(e)
 	if not (CO.box and CO.box:IsShown()) then return end
-	if not e.o and CO.clubMode then return end
+	if not e.o and CO.clubMode and not R.bgSince then return end
 	local r, g, b = Chat.Color()
 	CO.smf:AddMessage(CO.Text(e.g, e.a, e.x, ClassOf(e.a), e.t, e.p), r, g, b)
 end
 
 R.On("CLUB_MESSAGE_ADDED", function(clubId, streamId, messageId)
-	if not (CO.box and CO.box:IsShown() and CO.clubMode) then return end
+	if not (CO.box and CO.box:IsShown() and CO.clubMode) or R.bgSince then return end
 	local c, s = J.Selection()
 	if clubId ~= c or streamId ~= s then return end
 	local ok, m = pcall(C_Club.GetMessageInfo, clubId, streamId, messageId)
@@ -2498,6 +2503,7 @@ R.OnChange(function(what, e)
 	end
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
+	if what == "bg" and CO.box and CO.box:IsShown() then Safe("merge the guild chat", CO.Fill) end   -- (in or out: the other source)
 	if not frame or not frame:IsShown() then return end
 	if REDRAWN[what] then UI.Soon(what) end
 end)

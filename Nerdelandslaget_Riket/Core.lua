@@ -983,7 +983,17 @@ R.On("PLAYER_ENTERING_WORLD", function()
 	local bg = R.InBG()
 	if not bg and R.wasInBG then R.Unsend("B") end
 	if R.ready and (bg or R.wasInBG) then R.Hello() end
+	-- R.bgSince: when we went in (the guild window's chat takes our own guild's lines from the
+	-- guild chat itself from then on: the game's chat history isn't kept up in there). Kept for
+	-- the character, so a /reload in there doesn't move it.
+	local changed = bg ~= (R.wasInBG == true)
 	R.wasInBG = bg
+	if changed then
+		local kept = R.char and R.char.bgSince
+		R.bgSince = bg and ((kept and time() - kept < 7200 and kept) or time()) or nil
+		R.Changed("bg")
+	end
+	if R.char then R.char.bgSince = R.bgSince end
 	if started then return end
 	started = true
 	C_Timer.After(10, function()
