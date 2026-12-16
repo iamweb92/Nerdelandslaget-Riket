@@ -305,6 +305,20 @@ local function Client(name, guild, opts)
 		return unpack(out)
 	end
 	local roster = opts.roster or { { name, 60, "WARRIOR", true } }
+	-- The game's class for a GUID: a secret one gives a secret class. RAID_CLASS_COLORS takes a
+	-- secret key only when c.secretKeys says so (whether the game does is what Riket tries).
+	env.GetPlayerInfoByGUID = function(g)
+		local who = tostring(Secrets.Unsecret(g)):match("^Player%-1%-(.+)$")
+		for _, r in ipairs(roster) do
+			if r[1] == who then
+				if Secrets.IsSecret(g) then return Secrets.Secret("Class"), Secrets.Secret(r[3]) end
+				return "Class", r[3]
+			end
+		end
+	end
+	setmetatable(env.RAID_CLASS_COLORS, { __index = function(t, k)
+		if c.secretKeys and Secrets.IsSecret(k) then return rawget(t, Secrets.Unsecret(k)) end
+	end })
 	env.GetNumGuildMembers = function() return #roster, #roster end
 	env.GetGuildRosterInfo = function(i)
 		local r = roster[i]
@@ -2400,9 +2414,17 @@ end)()
 	Dg.secretGuid = true
 	Em.env.C_ChatInfo.SendChatMessage("uten guid", "GUILD")
 	Advance(1)
-	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[") == 1 and Merged("uten guid") == 1,
-		"the GUID secret too: still shown, with the sender as the game gave it")
-	Dg.secretGuid = nil
+	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[Sec Emma-CAMWOWEU5Realm2PvP]|h: uten guid") == 1,
+		"the GUID secret too (as WoW: Forever does): still shown, with the sender as the game gave it")
+	Dg.secretKeys = true
+	Em.env.C_ChatInfo.SendChatMessage("farget uten guid", "GUILD")
+	Advance(1)
+	ok(Merged("|Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[|c" .. Dg.R.ClassColor("MAGE") .. "Sec Emma-CAMWOWEU5Realm2PvP|r]|h: farget uten guid") == 1,
+		"in class colour when the game finds the class for the secret GUID")
+	CO.Fill()
+	ok(Merged("farget uten guid") == 1 and Merged("|Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[Sec Emma-CAMWOWEU5Realm2PvP]|h: uten guid") == 1,
+		"drawn again: each as before, once")
+	Dg.secretGuid, Dg.secretKeys = nil, nil
 	local saved = false
 	for _, e in ipairs(Dg.R.db.chatLog) do if Secrets.IsSecret(e.x) or Secrets.IsSecret(e.a) then saved = true end end
 	ok(not saved, "secrets are never put in the saved chat log")
