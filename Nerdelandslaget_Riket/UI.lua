@@ -2317,11 +2317,30 @@ function CO.Text(guild, name, text, class, t, raw)
 	return Stamp(t) .. Tag(guild) .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
 end
 
+-- The class of a sender whose GUID is secret (as WoW: Forever hands it in a battleground), as
+-- a plain class file, if the game lets us get there: GetPlayerInfoByGUID takes the secret and
+-- gives the class, and that class's colour is found in RAID_CLASS_COLORS, whose key we then
+-- know. Nil when any step is refused.
+local function SecretClass(guid)
+	if type(GetPlayerInfoByGUID) ~= "function" or type(RAID_CLASS_COLORS) ~= "table" then return nil end
+	local ok, file = pcall(function()
+		local _, class = GetPlayerInfoByGUID(guid)
+		local color = RAID_CLASS_COLORS[class]
+		if not color and C_ClassColor and C_ClassColor.GetClassColor then color = C_ClassColor.GetClassColor(class) end
+		if type(color) ~= "table" then return nil end
+		for k, v in pairs(RAID_CLASS_COLORS) do
+			if v == color or (v.r == color.r and v.g == color.g and v.b == color.b) then return k end
+		end
+	end)
+	if ok and type(file) == "string" then return file end
+	return nil
+end
+
 -- One of our guild's lines the game handed as secrets (Chat.secret): the text shown as it is,
 -- joined only with .., which a secret allows. Who wrote it comes from the GUID when the game
--- leaves that readable (e.n, e.c: then it looks like any other line); else the sender as the
--- game gave it, secret, with no class colour (Ambiguate, the game's, drops a realm if it can).
--- If even joining is refused, the text alone.
+-- leaves that readable (e.n, e.c: then it looks like any other line). Else the sender as the
+-- game gave it, secret (Ambiguate, the game's, drops a realm if it can), in class colour when
+-- SecretClass gets there. If even joining is refused, the text alone.
 function CO.SecretText(e)
 	local head = Stamp(e.t) .. Tag(R.MyGuild())
 	if e.n then
@@ -2331,12 +2350,17 @@ function CO.SecretText(e)
 		if ok then return line end
 		return e.x
 	end
+	if e.cf == nil then e.cf = SecretClass(e.g) or false end   -- (once a line)
 	local name = e.a
 	if type(Ambiguate) == "function" then
 		local ok, n = pcall(Ambiguate, name, "guild")
 		if ok and (R.IsSecret(n) or type(n) == "string") then name = n end   -- (no == on a secret)
 	end
-	local ok, line = pcall(function() return head .. "|Hplayer:" .. e.a .. "|h[" .. name .. "]|h: " .. e.x end)
+	local ok, line = pcall(function()
+		local shown = name   -- (if, not and/or: a secret's truth is never asked)
+		if e.cf then shown = "|c" .. R.ClassColor(e.cf) .. name .. "|r" end
+		return head .. "|Hplayer:" .. e.a .. "|h[" .. shown .. "]|h: " .. e.x
+	end)
 	if ok then return line end
 	return e.x
 end

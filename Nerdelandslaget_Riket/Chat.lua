@@ -163,7 +163,8 @@ R.On("CHAT_MSG_GUILD", function(text, sender, ...)
 	if IsSecret(text) or IsSecret(sender) then
 		local s = Chat.secret
 		local name, class = Chat.ByGUID((select(10, ...)))   -- (the GUID: the event's 12th)
-		local e = { t = time(), a = sender, x = text, n = name, c = type(class) == "string" and class or nil }
+		local e = { t = time(), a = sender, x = text, n = name, c = type(class) == "string" and class or nil,
+			g = (select(10, ...)) }   -- (g: the GUID, kept as it came, secret or not)
 		s[#s + 1] = e
 		while #s > Chat.LOG_MAX do table.remove(s, 1) end
 		R.Changed("secretChat", e)
