@@ -678,12 +678,19 @@ function R.OtherGuildOnline()
 end
 
 -- The guilds of the network we know of, ours first, then the others heard lately.
+-- Is this member with Riket one to show (the lists, the counts)? Heard lately; or, while we are
+-- in a battleground, where nothing from the channel reaches us, heard when we went in (1.12.3:
+-- the other guilds stay as they were then). For what is shown only: who relays goes by R.PEER_FOR.
+function R.ShownPeer(p, now)
+	return now - p.t <= R.PEER_FOR or (R.bgSince ~= nil and R.bgSince - p.t <= R.PEER_FOR)
+end
+
 function R.Guilds()
 	local out, seen, now = {}, {}, time()
 	local mine = R.MyGuild()
 	if mine then out[1], seen[mine] = mine, true end
 	for _, p in pairs(R.peers) do
-		if not seen[p.guild] and now - p.t <= R.PEER_FOR then
+		if not seen[p.guild] and R.ShownPeer(p, now) then
 			seen[p.guild] = true
 			out[#out + 1] = p.guild
 		end
@@ -795,13 +802,14 @@ function R.GoldTotal()
 	return sum, n
 end
 
--- How many have Riket online right now (us too), and per guild.
+-- How many have Riket online right now (us too), and per guild (in a battleground: as when we
+-- went in).
 function R.RiketOnline()
 	local n, per, now = 0, {}, time()
 	local mine = R.MyGuild()
 	if R.ready and mine then n, per[mine] = 1, 1 end
 	for _, p in pairs(R.peers) do
-		if now - p.t <= R.PEER_FOR then
+		if R.ShownPeer(p, now) then
 			n = n + 1
 			per[p.guild] = (per[p.guild] or 0) + 1
 		end

@@ -349,7 +349,8 @@ local function Index()
 	for k in pairs(classes) do classes[k] = nil end
 	for g, e in pairs(M.guilds) do
 		local shown = M.Get(g) ~= nil
-		if shown and not e.own then indexUntil = math.min(indexUntil, e.t + M.KEEP) end
+		-- (a list kept past its time in a battleground goes when we are out: M.rev changes then)
+		if shown and not e.own and e.t + M.KEEP >= t then indexUntil = math.min(indexUntil, e.t + M.KEEP) end
 		for _, m in ipairs(e.list or NONE) do
 			if shown then fresh[m.name] = true end
 			if m.class and classes[m.name] == nil then classes[m.name] = m.class end
@@ -381,12 +382,16 @@ function M.ClassOf(name)
 	return nil
 end
 
--- A guild's entry if it is fresh enough to show, else nil.
+-- A guild's entry if it is fresh enough to show, else nil. In a battleground, where no list
+-- reaches us, the lists fresh when we went in stay (1.12.3).
 function M.Get(guild)
 	local e = M.guilds[guild]
-	if e and (e.own or time() - e.t <= M.KEEP) then return e end
+	if e and (e.own or time() - e.t <= M.KEEP or (R.bgSince ~= nil and R.bgSince - e.t <= M.KEEP)) then return e end
 	return nil
 end
+
+-- In or out of a battleground: what counts as fresh changes, so the index is made again.
+R.OnChange(function(what) if what == "bg" then M.rev = M.rev + 1 end end)
 
 function M.Ask()
 	if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end

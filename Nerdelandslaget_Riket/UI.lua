@@ -466,8 +466,11 @@ local function Status()
 	local text = table.concat(parts, "     ")
 	local avg = M.AverageLevel()
 	if avg then text = text .. ("\nAverage level: %.1f"):format(avg) end
+	if R.bgSince then   -- (nothing from the channel reaches a battleground: M.Get, R.ShownPeer)
+		text = text .. (avg and "     " or "\n") .. "|cffff8040In a battleground: the other guilds as when you went in|r"
+	end
 	if R.newer then   -- (a newer Riket, heard from two players at least: R.NoteVersion)
-		text = text .. (avg and "     " or "\n") .. ("|cffffd100Riket %s is out (you have %s)|r"):format(R.newer, R.VERSION)
+		text = text .. ((avg or R.bgSince) and "     " or "\n") .. ("|cffffd100Riket %s is out (you have %s)|r"):format(R.newer, R.VERSION)
 	end
 	frame.status:SetText(text)
 end
@@ -1726,8 +1729,8 @@ end
 
 UI.REFRESH_GAP = 2
 local SHOWS = {
-	[PAGE_MEMBERS] = { members = true, peer = true, ready = true, guild = true, discord = true, me = true, verify = true },
-	[PAGE_PROFS] = { members = true, peer = true, ready = true, guild = true, me = true, profs = true, recipes = true },
+	[PAGE_MEMBERS] = { members = true, peer = true, ready = true, guild = true, discord = true, me = true, verify = true, bg = true },
+	[PAGE_PROFS] = { members = true, peer = true, ready = true, guild = true, me = true, profs = true, recipes = true, bg = true },
 	[PAGE_DISCORD] = { members = true, ready = true, guild = true, discord = true, me = true, verify = true },
 }
 local NOT_IN_BAR = { profs = true, recipes = true, gold = true, gear = true }   -- (who is online, the promote button)
@@ -2565,7 +2568,7 @@ function UI.Toggle()
 end
 
 local REDRAWN = { members = true, profs = true, peer = true, ready = true, guild = true, discord = true, me = true,
-	gold = true, gear = true, verify = true, newer = true }
+	gold = true, gear = true, verify = true, newer = true, bg = true }
 R.OnChange(function(what, e)
 	if what == "guild" or what == "ready" or what == "discord" then
 		Safe("place its tabs", J.PlaceTabs)
