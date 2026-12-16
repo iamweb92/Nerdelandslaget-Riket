@@ -466,6 +466,9 @@ local function Status()
 	local text = table.concat(parts, "     ")
 	local avg = M.AverageLevel()
 	if avg then text = text .. ("\nAverage level: %.1f"):format(avg) end
+	if R.newer then   -- (a newer Riket, heard from two players at least: R.NoteVersion)
+		text = text .. (avg and "     " or "\n") .. ("|cffffd100Riket %s is out (you have %s): update it in the CurseForge app|r"):format(R.newer, R.VERSION)
+	end
 	frame.status:SetText(text)
 end
 
@@ -2565,7 +2568,7 @@ function UI.Toggle()
 end
 
 local REDRAWN = { members = true, profs = true, peer = true, ready = true, guild = true, discord = true, me = true,
-	gold = true, gear = true, verify = true }
+	gold = true, gear = true, verify = true, newer = true }
 R.OnChange(function(what, e)
 	if what == "guild" or what == "ready" or what == "discord" then
 		Safe("place its tabs", J.PlaceTabs)

@@ -512,6 +512,34 @@ function R.Heard(name, guild, version, discord)
 	if version and version ~= "" then p.version = version end
 	R.peers[name] = p
 	if fresh then R.Changed("peer", name, guild) end
+	if version then R.NoteVersion(name, version) end
+end
+
+-- A newer Riket than ours (1.12.3), heard in hellos. It counts once two players have it, so one
+-- made-up hello can't call it out. R.newer: the newest such version, shown in the guild
+-- window's status strip; the chat hears of it once a session.
+R.newerBy = {}   -- [version] = { [name] = true }: who has a version newer than ours
+local newerCount = 0
+function R.NoteVersion(name, v)
+	if type(v) ~= "string" or not v:match("^%d%d?%d?%.%d%d?%d?%.%d%d?%d?$") then return end
+	if not R.VERSION:match("^%d+%.%d+") or R.VersionAtLeast(R.VERSION, v) then return end
+	if R.newer and R.VersionAtLeast(R.newer, v) then return end
+	local by = R.newerBy[v]
+	if not by then
+		if newerCount >= 20 then R.newerBy, newerCount = {}, 0 end   -- (made-up versions: never more than 20 kept)
+		by = {}
+		R.newerBy[v], newerCount = by, newerCount + 1
+	end
+	by[name] = true
+	local players = 0
+	for _ in pairs(by) do players = players + 1 end
+	if players < 2 then return end
+	R.newer = v
+	if not R.toldNewer then
+		R.toldNewer = true
+		R.Print(("a newer Riket is out (%s, you have %s). Update it in the CurseForge app."):format(v, R.VERSION))
+	end
+	R.Changed("newer")
 end
 
 ---------------------------------------------------------------------------
