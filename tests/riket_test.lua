@@ -116,6 +116,25 @@ Stub = function(name)
 	return setmetatable({ scripts = {}, events = {}, name = name }, STUB_META)
 end
 
+-- A secret value as strict as the game's: it can be joined with .. (the result is a secret too)
+-- and shown in a widget, nothing else. Reading, comparing or measuring it raises an error.
+local SECRET_META = {}
+local function Secret(v) return setmetatable({ secret = v }, SECRET_META) end
+local function IsFakeSecret(v) return getmetatable(v) == SECRET_META end
+local function Unsecret(v) if IsFakeSecret(v) then return rawget(v, "secret") end return v end
+SECRET_META.__concat = function(a, b)
+	assert(type(a) == "string" or type(a) == "number" or IsFakeSecret(a), "secret joined with a " .. type(a))
+	assert(type(b) == "string" or type(b) == "number" or IsFakeSecret(b), "secret joined with a " .. type(b))
+	return Secret(Unsecret(a) .. Unsecret(b))
+end
+SECRET_META.__index = function() error("a secret value was read", 2) end
+SECRET_META.__newindex = SECRET_META.__index
+SECRET_META.__len = SECRET_META.__index
+SECRET_META.__lt = SECRET_META.__index
+SECRET_META.__le = SECRET_META.__index
+SECRET_META.__eq = SECRET_META.__index
+SECRET_META.__call = SECRET_META.__index
+
 local clients, byName = {}, {}
 -- recipe names, as the game's spell data has them
 local RECIPE_NAMES = {}
@@ -245,7 +264,7 @@ local function Client(name, guild, opts)
 	env.DEFAULT_CHAT_FRAME = env.ChatFrame1
 	env.ChatTypeInfo = { GUILD = { r = 0.25, g = 1, b = 0.25 } }
 	env.RAID_CLASS_COLORS = { WARRIOR = { r = 0.78, g = 0.61, b = 0.43 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
-	env.issecretvalue = function(v) return v == "SECRET" end
+	env.issecretvalue = function(v) return v == "SECRET" or IsFakeSecret(v) end
 	env.UnitName = function() if opts.fullUnitName then return name end return (name:match("^(%S+)")) end
 	env.UnitClass = function() return "Warrior", opts.class or "WARRIOR" end
 	env.UnitLevel = function() return opts.level or 60 end
@@ -419,7 +438,10 @@ local function Client(name, guild, opts)
 					if o.instance then
 						o.clubLater = o.clubLater or {}
 						o.clubLater[#o.clubLater + 1] = m
-						o.Fire("CHAT_MSG_GUILD", shown, name .. "-CAMWOWEU5Realm2PvP")
+						-- (o.secretChat: as WoW: Forever hands it in a battleground, text and sender secret)
+						local who = name .. "-CAMWOWEU5Realm2PvP"
+						if o.secretChat then o.Fire("CHAT_MSG_GUILD", Secret(shown), Secret(who))
+						else o.Fire("CHAT_MSG_GUILD", shown, who) end
 					else
 						o.clubMessages[#o.clubMessages + 1] = m
 						o.Fire("CHAT_MSG_GUILD", shown, name .. "-CAMWOWEU5Realm2PvP")
@@ -2303,6 +2325,59 @@ end)()
 	Advance(1)
 	ok(Merged("etter BG") == 1, "and new lines come from the game's history again, once")
 	ok(not has(Dg.prints, "in the guild window:") and not has(Dg.prints, "merge the guild chat"), "no errors")
+	for _, c in ipairs({ Dg, Em }) do c.loaded = false end
+end)()
+
+-- The same as WoW: Forever really does it (1.12.3): in a battleground the guild chat event hands
+-- text and sender as secrets. Riket can't read them, but the guild window shows them anyway,
+-- each once, for this session only: never saved, never repeated to the other guilds.
+;(function()
+	local roster = { { "Sec Dag", 60, "WARRIOR", true }, { "Sec Emma", 60, "MAGE", true } }
+	local Dg = Client("Sec Dag", "Nerdesecret", { roster = roster })
+	local Em = Client("Sec Emma", "Nerdesecret", { roster = roster })
+	Advance(30)
+	Dg.secretChat = true
+	Dg.ns.UI.Open(1)
+	Dg.env.NLRiketTabMembers.scripts.OnClick(Dg.env.NLRiketTabMembers)
+	local CO = Dg.ns.UI.CO
+	CO.Update()
+	local function Merged(pat)
+		local k = 0
+		for _, l in ipairs(rawget(CO.smf, "lines") or {}) do
+			local s = Unsecret(l)
+			if type(s) == "string" and s:find(pat, 1, true) then k = k + 1 end
+		end
+		return k
+	end
+	Em.env.C_ChatInfo.SendChatMessage("sikkert foer", "GUILD")
+	Advance(1)
+	ok(Merged("sikkert foer") == 1, "before the battleground: from the game's history")
+
+	Dg.instance = "pvp"
+	Dg.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	Dg.env.C_ChatInfo.SendChatMessage("hemmelig fra meg", "GUILD")
+	Em.env.C_ChatInfo.SendChatMessage("hemmelig svar", "GUILD")
+	Advance(1)
+	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1,
+		"secret lines in the battleground show in the guild window, once each")
+	ok(Merged("[Sec Emma") == 1, "with who wrote them")
+	CO.Fill()
+	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1 and Merged("sikkert foer") == 1,
+		"drawn again in there: the same lines, once each")
+	local saved = false
+	for _, e in ipairs(Dg.R.db.chatLog) do if IsFakeSecret(e.x) or IsFakeSecret(e.a) then saved = true end end
+	ok(not saved, "secrets are never put in the saved chat log")
+	ok(not has(Dg.sent, "hemmelig"), "nor sent anywhere")
+
+	Dg.instance = nil
+	Dg.Fire("PLAYER_ENTERING_WORLD")
+	Dg.Backfill()
+	Advance(1)
+	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1, "out again: from the game's history, once each")
+	local errors = false
+	for _, l in ipairs(Dg.R.db.log) do if l:find("error", 1, true) or l:find("couldn't", 1, true) then errors = true end end
+	ok(not errors and not has(Dg.prints, "in the guild window:"), "no errors")
 	for _, c in ipairs({ Dg, Em }) do c.loaded = false end
 end)()
 
