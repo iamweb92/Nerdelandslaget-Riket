@@ -118,22 +118,22 @@ end
 
 -- A secret value as strict as the game's: it can be joined with .. (the result is a secret too)
 -- and shown in a widget, nothing else. Reading, comparing or measuring it raises an error.
-local SECRET_META = {}
-local function Secret(v) return setmetatable({ secret = v }, SECRET_META) end
-local function IsFakeSecret(v) return getmetatable(v) == SECRET_META end
-local function Unsecret(v) if IsFakeSecret(v) then return rawget(v, "secret") end return v end
-SECRET_META.__concat = function(a, b)
-	assert(type(a) == "string" or type(a) == "number" or IsFakeSecret(a), "secret joined with a " .. type(a))
-	assert(type(b) == "string" or type(b) == "number" or IsFakeSecret(b), "secret joined with a " .. type(b))
-	return Secret(Unsecret(a) .. Unsecret(b))
+local Fake = { META = {} }   -- (one local: the main chunk is near its 200)
+function Fake.Secret(v) return setmetatable({ secret = v }, Fake.META) end
+function Fake.IsSecret(v) return getmetatable(v) == Fake.META end
+function Fake.Unsecret(v) if Fake.IsSecret(v) then return rawget(v, "secret") end return v end
+Fake.META.__concat = function(a, b)
+	assert(type(a) == "string" or type(a) == "number" or Fake.IsSecret(a), "secret joined with a " .. type(a))
+	assert(type(b) == "string" or type(b) == "number" or Fake.IsSecret(b), "secret joined with a " .. type(b))
+	return Fake.Secret(Fake.Unsecret(a) .. Fake.Unsecret(b))
 end
-SECRET_META.__index = function() error("a secret value was read", 2) end
-SECRET_META.__newindex = SECRET_META.__index
-SECRET_META.__len = SECRET_META.__index
-SECRET_META.__lt = SECRET_META.__index
-SECRET_META.__le = SECRET_META.__index
-SECRET_META.__eq = SECRET_META.__index
-SECRET_META.__call = SECRET_META.__index
+Fake.META.__index = function() error("a secret value was read", 2) end
+Fake.META.__newindex = Fake.META.__index
+Fake.META.__len = Fake.META.__index
+Fake.META.__lt = Fake.META.__index
+Fake.META.__le = Fake.META.__index
+Fake.META.__eq = Fake.META.__index
+Fake.META.__call = Fake.META.__index
 
 local clients, byName = {}, {}
 -- recipe names, as the game's spell data has them
@@ -264,7 +264,7 @@ local function Client(name, guild, opts)
 	env.DEFAULT_CHAT_FRAME = env.ChatFrame1
 	env.ChatTypeInfo = { GUILD = { r = 0.25, g = 1, b = 0.25 } }
 	env.RAID_CLASS_COLORS = { WARRIOR = { r = 0.78, g = 0.61, b = 0.43 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
-	env.issecretvalue = function(v) return v == "SECRET" or IsFakeSecret(v) end
+	env.issecretvalue = function(v) return v == "SECRET" or Fake.IsSecret(v) end
 	env.UnitName = function() if opts.fullUnitName then return name end return (name:match("^(%S+)")) end
 	env.UnitClass = function() return "Warrior", opts.class or "WARRIOR" end
 	env.UnitLevel = function() return opts.level or 60 end
@@ -440,7 +440,7 @@ local function Client(name, guild, opts)
 						o.clubLater[#o.clubLater + 1] = m
 						-- (o.secretChat: as WoW: Forever hands it in a battleground, text and sender secret)
 						local who = name .. "-CAMWOWEU5Realm2PvP"
-						if o.secretChat then o.Fire("CHAT_MSG_GUILD", Secret(shown), Secret(who))
+						if o.secretChat then o.Fire("CHAT_MSG_GUILD", Fake.Secret(shown), Fake.Secret(who))
 						else o.Fire("CHAT_MSG_GUILD", shown, who) end
 					else
 						o.clubMessages[#o.clubMessages + 1] = m
@@ -2344,7 +2344,7 @@ end)()
 	local function Merged(pat)
 		local k = 0
 		for _, l in ipairs(rawget(CO.smf, "lines") or {}) do
-			local s = Unsecret(l)
+			local s = Fake.Unsecret(l)
 			if type(s) == "string" and s:find(pat, 1, true) then k = k + 1 end
 		end
 		return k
@@ -2366,7 +2366,7 @@ end)()
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1 and Merged("sikkert foer") == 1,
 		"drawn again in there: the same lines, once each")
 	local saved = false
-	for _, e in ipairs(Dg.R.db.chatLog) do if IsFakeSecret(e.x) or IsFakeSecret(e.a) then saved = true end end
+	for _, e in ipairs(Dg.R.db.chatLog) do if Fake.IsSecret(e.x) or Fake.IsSecret(e.a) then saved = true end end
 	ok(not saved, "secrets are never put in the saved chat log")
 	ok(not has(Dg.sent, "hemmelig"), "nor sent anywhere")
 
