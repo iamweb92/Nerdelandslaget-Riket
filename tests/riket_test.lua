@@ -236,7 +236,7 @@ local function Client(name, guild, opts)
 	env.ScrollBoxConstants = { RetainScrollPosition = 1 }
 	env.SOUNDKIT = { IG_CHARACTER_INFO_TAB = 841 }
 	env.PlaySound = function(k) c.sounds = (c.sounds or 0) + 1 end
-	local version = io.open(DIR .. "/Nerdelandslaget_Riket.toc"):read("*a"):match("## Version: ([%d%.]+)")
+	local version = opts.version or io.open(DIR .. "/Nerdelandslaget_Riket.toc"):read("*a"):match("## Version: ([%d%.]+)")
 	env.C_AddOns = {
 		GetAddOnMetadata = function(_, key) if key == "Version" then return version end end,
 		IsAddOnLoaded = function(n) return n == "Blizzard_Communities" and env.CommunitiesFrame ~= nil end,
@@ -438,9 +438,11 @@ local function Client(name, guild, opts)
 					if o.instance then
 						o.clubLater = o.clubLater or {}
 						o.clubLater[#o.clubLater + 1] = m
-						-- (o.secretChat: as WoW: Forever hands it in a battleground, text and sender secret)
-						local who = name .. "-CAMWOWEU5Realm2PvP"
-						if o.secretChat then o.Fire("CHAT_MSG_GUILD", Secrets.Secret(shown), Secrets.Secret(who))
+						-- (o.secretChat: as WoW: Forever hands it in a battleground, text and sender secret,
+						-- the GUID (12th) readable; o.secretGuid: that too)
+						local who, guid = name .. "-CAMWOWEU5Realm2PvP", "Player-1-" .. name
+						if o.secretGuid then guid = Secrets.Secret(guid) end
+						if o.secretChat then o.Fire("CHAT_MSG_GUILD", Secrets.Secret(shown), Secrets.Secret(who), "", "", "", "", 0, 0, "", 0, id.position, guid)
 						else o.Fire("CHAT_MSG_GUILD", shown, who) end
 					else
 						o.clubMessages[#o.clubMessages + 1] = m
@@ -1344,7 +1346,7 @@ ok(CO.box.shown and mf.alpha == 0 and CO.box.parent == host.Chat, "the merged ch
 local iNL, iOwn, iSilent = find(merged, "Hello from NL"), find(merged, "Hei fra NL II"), find(merged, "silent")
 ok(iNL and iOwn and iSilent and iNL < iOwn and iOwn < iSilent, "both guilds' lines, in time order")
 ok(has(merged, "|cffffd100[Nerdelandslaget]|r |Hplayer:Aria Ashfall|h["), "the other guild's lines carry its name")
-ok(merged[iOwn] and merged[iOwn]:find("^|Hplayer:Cato Cobalt|h%[|c") ~= nil, "our own lines look like the guild chat's, name in class colour: " .. tostring(merged[iOwn]))
+ok(merged[iOwn] and merged[iOwn]:find("^|cffffd100%[Nerdelandslaget II%]|r |Hplayer:Cato Cobalt|h%[|c") ~= nil, "our own lines carry our guild's name too (1.12.3), name in class colour: " .. tostring(merged[iOwn]))
 A.env.C_ChatInfo.SendChatMessage("live from NL", "GUILD")
 Advance(5)
 merged = rawget(CO.smf, "lines")
@@ -2276,6 +2278,33 @@ end)()
 	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
 end)()
 
+-- The relay still on 1.11 (1.12.3): it knows nothing of passing lines on, so the first after it
+-- who has 1.12 does it, and only that one.
+;(function()
+	local roster = { { "Old Aase", 60, "WARRIOR", true }, { "Old Bjorn", 60, "MAGE", true },
+		{ "Old Cato", 60, "MAGE", true }, { "Old Dina", 60, "WARRIOR", true } }
+	local As = Client("Old Aase", "Nerdeold", { roster = roster, version = "1.11.2" })
+	local Bj = Client("Old Bjorn", "Nerdeold", { roster = roster })
+	local Ca = Client("Old Cato", "Nerdeold", { roster = roster })
+	local Di = Client("Old Dina", "Nerdeold", { roster = roster })
+	local Gu = Client("Old Gunn", "Nerdeold II", {})
+	As.R.IPassOn = function() return false end      -- (as 1.11, which passes nothing on:
+	As.R.BGMateOnline = function() return false end  -- neither by this nor by 1.12.2's way)
+	Advance(30)
+	ok(Bj.R.Relay("Nerdeold") == "Old Aase", "Aase, on 1.11, is the relay")
+	Di.instance = "pvp"
+	Di.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	local function ACount(c) local k = 0 for _, t in ipairs(c.sent) do if t:sub(1, 2) == "A;" then k = k + 1 end end return k end
+	Gu.env.C_ChatInfo.SendChatMessage("til gammel relay", "GUILD")
+	Advance(5)
+	ok(has(Lines(Di), "til gammel relay"), "the other guild's line reaches Dina in the battleground all the same")
+	ok(ACount(Bj) == 1 and ACount(Ca) == 0, "Bjorn passes it on, the first after Aase with 1.12; Cato doesn't")
+	ok(Bj.R.VersionAtLeast("1.12.0", "1.12.0") and Bj.R.VersionAtLeast("1.13", "1.12.0") and not Bj.R.VersionAtLeast("1.11.9", "1.12.0")
+		and not Bj.R.VersionAtLeast(nil, "1.12.0") and not Bj.R.VersionAtLeast("?", "1.12.0"), "versions compared as numbers")
+	for _, c in ipairs({ As, Bj, Ca, Di, Gu }) do c.loaded = false end
+end)()
+
 -- The guild window's chat in a battleground (1.12.1): the game doesn't keep its guild chat
 -- history up in there, so our own guild's lines come from the guild chat itself; once out, from
 -- the history again. Each line once, all the way.
@@ -2361,10 +2390,19 @@ end)()
 	Advance(1)
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1,
 		"secret lines in the battleground show in the guild window, once each")
-	ok(Merged("[Sec Emma") == 1, "with who wrote them")
+	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma|h[" .. Dg.R.ClassName("Sec Emma", "MAGE") .. "]|h: hemmelig svar") == 1,
+		"as any other line: our guild, who wrote it (by the GUID, in the roster) in class colour")
 	CO.Fill()
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1 and Merged("sikkert foer") == 1,
 		"drawn again in there: the same lines, once each")
+	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Dag|h[" .. Dg.R.ClassName("Sec Dag", "WARRIOR") .. "]|h: hemmelig fra meg") == 1,
+		"our own too, the same after drawing again")
+	Dg.secretGuid = true
+	Em.env.C_ChatInfo.SendChatMessage("uten guid", "GUILD")
+	Advance(1)
+	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[") == 1 and Merged("uten guid") == 1,
+		"the GUID secret too: still shown, with the sender as the game gave it")
+	Dg.secretGuid = nil
 	local saved = false
 	for _, e in ipairs(Dg.R.db.chatLog) do if Secrets.IsSecret(e.x) or Secrets.IsSecret(e.a) then saved = true end end
 	ok(not saved, "secrets are never put in the saved chat log")
