@@ -408,14 +408,23 @@ local function Client(name, guild, opts)
 			return 0
 		end,
 		-- /g: the game keeps it as a guild chat message for everyone in the guild and tells them
+		-- In a battleground (o.instance) only the guild chat event comes: the game's history gets the
+		-- line once out again (o.Backfill(), as the history the game asks for then).
 		SendChatMessage = function(text, kind)
 			for _, o in ipairs(clients) do
 				if o.guild == c.guild then
 					local id = { epoch = now * 1e6, position = #o.clubMessages + 1 }
 					local shown = o.opts.protectedChat and ("|Kw" .. (4999 + id.position) .. "|k") or text
-					o.clubMessages[#o.clubMessages + 1] = { messageId = id, author = { name = name .. "-CAMWOWEU5Realm2PvP", classID = opts.class == "MAGE" and 8 or 1 }, content = shown }
-					o.Fire("CHAT_MSG_GUILD", shown, name .. "-CAMWOWEU5Realm2PvP")
-					o.Fire("CLUB_MESSAGE_ADDED", GUILD_CLUB, GUILD_STREAM, id)
+					local m = { messageId = id, author = { name = name .. "-CAMWOWEU5Realm2PvP", classID = opts.class == "MAGE" and 8 or 1 }, content = shown }
+					if o.instance then
+						o.clubLater = o.clubLater or {}
+						o.clubLater[#o.clubLater + 1] = m
+						o.Fire("CHAT_MSG_GUILD", shown, name .. "-CAMWOWEU5Realm2PvP")
+					else
+						o.clubMessages[#o.clubMessages + 1] = m
+						o.Fire("CHAT_MSG_GUILD", shown, name .. "-CAMWOWEU5Realm2PvP")
+						o.Fire("CLUB_MESSAGE_ADDED", GUILD_CLUB, GUILD_STREAM, id)
+					end
 				end
 			end
 		end,
@@ -448,6 +457,14 @@ local function Client(name, guild, opts)
 	env.SetItemRef = function(ref, link) c.opened = ref if c.recipesOpen then c.Fire("TRADE_SKILL_SHOW") end end
 	env.IsModifiedClick = function(kind) return kind == "CHATLINK" and c.shift == true end
 	env.ChatEdit_InsertLink = function(link) c.inserted = link c.insertedAll = c.insertedAll or {} table.insert(c.insertedAll, link) return true end
+	function c.Backfill()
+		for _, m in ipairs(c.clubLater or {}) do
+			m.messageId.position = #c.clubMessages + 1
+			c.clubMessages[#c.clubMessages + 1] = m
+		end
+		c.clubLater = nil
+		c.Fire("CLUB_MESSAGE_HISTORY_RECEIVED", GUILD_CLUB, GUILD_STREAM)
+	end
 	function c.Fire(event, ...)
 		local prev = Meter.Charge(c)
 		for _, f in ipairs(c.frames) do
@@ -2206,6 +2223,58 @@ end)()
 	ok(ACount(Be) == before and Count(Al, "ute igjen") == 1, "and nothing is passed on")
 	bgRoster[1][9] = nil
 	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
+end)()
+
+-- The guild window's chat in a battleground (1.12.1): the game doesn't keep its guild chat
+-- history up in there, so our own guild's lines come from the guild chat itself; once out, from
+-- the history again. Each line once, all the way.
+;(function()
+	local roster = { { "Chat Dag", 60, "WARRIOR", true }, { "Chat Emma", 60, "MAGE", true } }
+	local Dg = Client("Chat Dag", "Nerdechat", { roster = roster })
+	local Em = Client("Chat Emma", "Nerdechat", { roster = roster })
+	Advance(30)
+	Dg.ns.UI.Open(1)
+	Dg.env.NLRiketTabMembers.scripts.OnClick(Dg.env.NLRiketTabMembers)   -- (back to the window's guild chat)
+	local CO = Dg.ns.UI.CO
+	CO.Update()
+	ok(CO.box and CO.box.shown and CO.clubMode, "the guild window shows the merged chat")
+	local function Merged(pat)
+		local k = 0
+		for _, l in ipairs(rawget(CO.smf, "lines") or {}) do if l:find(pat, 1, true) then k = k + 1 end end
+		return k
+	end
+	Em.env.C_ChatInfo.SendChatMessage("foer BG", "GUILD")
+	Advance(1)
+	ok(Merged("foer BG") == 1, "before the battleground our guild's lines come from the game's history, once")
+
+	Dg.instance = "pvp"
+	Dg.Fire("PLAYER_ENTERING_WORLD")
+	Advance(3)
+	ok(Dg.R.bgSince ~= nil and Merged("foer BG") == 1, "into a battleground: nothing lost or doubled")
+	Dg.env.C_ChatInfo.SendChatMessage("skrevet i BG", "GUILD")
+	Em.env.C_ChatInfo.SendChatMessage("svar til BG", "GUILD")
+	Advance(1)
+	ok(Merged("skrevet i BG") == 1 and Merged("svar til BG") == 1, "in there our own and our guild's lines still come, once each")
+	CO.Fill()
+	ok(Merged("skrevet i BG") == 1 and Merged("svar til BG") == 1 and Merged("foer BG") == 1, "drawn again in there: the same lines, once each")
+	local since = Dg.R.bgSince
+	Advance(10)
+	Dg.R.wasInBG, Dg.R.bgSince = nil, nil   -- (a /reload in there)
+	Dg.Fire("PLAYER_ENTERING_WORLD")
+	Advance(1)
+	ok(Dg.R.bgSince == since and Merged("skrevet i BG") == 1, "a /reload in there keeps when we went in, and the lines")
+
+	Dg.instance = nil
+	Dg.Fire("PLAYER_ENTERING_WORLD")
+	Dg.Backfill()
+	Advance(1)
+	ok(Dg.R.bgSince == nil and Dg.R.char.bgSince == nil, "out again")
+	ok(Merged("skrevet i BG") == 1 and Merged("svar til BG") == 1 and Merged("foer BG") == 1, "the game's history has them again: each once")
+	Em.env.C_ChatInfo.SendChatMessage("etter BG", "GUILD")
+	Advance(1)
+	ok(Merged("etter BG") == 1, "and new lines come from the game's history again, once")
+	ok(not has(Dg.prints, "in the guild window:") and not has(Dg.prints, "merge the guild chat"), "no errors")
+	for _, c in ipairs({ Dg, Em }) do c.loaded = false end
 end)()
 
 -- Special feature "NL 1 and NL 2 in chat" (1.12): the other guilds' lines say [NL n] instead of
