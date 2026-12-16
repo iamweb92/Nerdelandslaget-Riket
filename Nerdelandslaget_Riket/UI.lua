@@ -2320,48 +2320,40 @@ function CO.Text(guild, name, text, class, t, raw)
 	return Stamp(t) .. Tag(guild) .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
 end
 
--- The class of a sender whose GUID is secret (as WoW: Forever hands it in a battleground), as
--- a plain class file, if the game lets us get there: GetPlayerInfoByGUID takes the secret and
--- gives the class, and that class's colour is found in RAID_CLASS_COLORS, whose key we then
--- know. Nil when any step is refused.
-local function FindClass(guid)
+-- A sender's name in class colour, for a line whose GUID is secret (as WoW: Forever hands it in
+-- a battleground). The game takes secrets here, even from addons: GetPlayerInfoByGUID gives the
+-- class, C_ClassColor its colour, C_ColorUtil wraps the name in it, all of it secret. (A table
+-- of ours, RAID_CLASS_COLORS too, can't be asked with a secret key.) An error, as when the game
+-- doesn't know the player, leaves the name as it is.
+local function ClassColored(guid, name)
 	local _, class = GetPlayerInfoByGUID(guid)
-	local color = RAID_CLASS_COLORS[class]
-	if not color and C_ClassColor and C_ClassColor.GetClassColor then color = C_ClassColor.GetClassColor(class) end
-	if type(color) ~= "table" then return nil end
-	for k, v in pairs(RAID_CLASS_COLORS) do
-		if v == color or (v.r == color.r and v.g == color.g and v.b == color.b) then return k end
-	end
-end
-local function SecretClass(guid)
-	if type(GetPlayerInfoByGUID) ~= "function" or type(RAID_CLASS_COLORS) ~= "table" then return nil end
-	local ok, file = pcall(FindClass, guid)
-	if ok and type(file) == "string" then return file end
-	return nil
+	return C_ColorUtil.WrapTextInColor(name, C_ClassColor.GetClassColor(class))
 end
 
 -- A secret line put together: only .. (which a secret allows), never a test of its truth.
-local function JoinSecret(head, sender, name, color, text)
-	if color then name = "|c" .. color .. name .. "|r" end
-	return head .. "|Hplayer:" .. sender .. "|h[" .. name .. "]|h: " .. text
+local function JoinSecret(head, sender, shown, text)
+	return head .. "|Hplayer:" .. sender .. "|h[" .. shown .. "]|h: " .. text
 end
 
 -- One of our guild's lines the game handed as secrets (Chat.secret), as the others look: our
--- guild, the sender as the game gave it (Ambiguate, the game's, drops a realm if it can), in
--- class colour when SecretClass gets there, and the text as it is. What is learnt of the
--- sender is kept with the line (plain flags say so: a secret is never compared). If even
--- joining is refused, the text alone.
+-- guild, the sender as the game gave it (Ambiguate, the game's, drops a realm if it can) in
+-- class colour, and the text as it is. The name to show is worked out once a line (a plain
+-- flag says so: a secret is never compared). If even joining is refused, the text alone.
 function CO.SecretText(e)
 	if not e.known then
 		e.known = true
-		e.cf = SecretClass(e.g) or false
-		e.name = e.a
+		local name = e.a
 		if type(Ambiguate) == "function" then
 			local ok, n = pcall(Ambiguate, e.a, "guild")
-			if ok and (R.IsSecret(n) or type(n) == "string") then e.name = n end
+			if ok and (R.IsSecret(n) or type(n) == "string") then name = n end
+		end
+		e.shown = name
+		if GetPlayerInfoByGUID and C_ClassColor and C_ColorUtil then
+			local ok, colored = pcall(ClassColored, e.g, name)
+			if ok and (R.IsSecret(colored) or type(colored) == "string") then e.shown = colored end
 		end
 	end
-	local ok, line = pcall(JoinSecret, Stamp(e.t) .. Tag(R.MyGuild()), e.a, e.name, e.cf and R.ClassColor(e.cf), e.x)
+	local ok, line = pcall(JoinSecret, Stamp(e.t) .. Tag(R.MyGuild()), e.a, e.shown, e.x)
 	if ok then return line end
 	return e.x
 end
