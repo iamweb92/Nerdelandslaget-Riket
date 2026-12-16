@@ -319,6 +319,12 @@ local function Client(name, guild, opts)
 	setmetatable(env.RAID_CLASS_COLORS, { __index = function(t, k)
 		if c.secretKeys and Secrets.IsSecret(k) then return rawget(t, Secrets.Unsecret(k)) end
 	end })
+	-- The game's Ambiguate takes a secret and gives one back: "Name-Realm" to "Name" in the guild.
+	env.Ambiguate = function(n)
+		local s = tostring(Secrets.Unsecret(n)):match("^([^%-]+)") or Secrets.Unsecret(n)
+		if Secrets.IsSecret(n) then return Secrets.Secret(s) end
+		return s
+	end
 	env.GetNumGuildMembers = function() return #roster, #roster end
 	env.GetGuildRosterInfo = function(i)
 		local r = roster[i]
@@ -2292,20 +2298,23 @@ end)()
 	for _, c in ipairs({ Al, Be, Ga }) do c.loaded = false end
 end)()
 
--- The relay still on 1.11 (1.12.3): it knows nothing of passing lines on, so the first after it
--- who has 1.12 does it, and only that one.
+-- The relay still on 1.11 (1.12.3): it knows nothing of passing lines on, and 1.12.0-1.12.2
+-- leave that to the relay, so the first after it with 1.12.3 does it, and only that one. A
+-- relay with 1.12 does it itself, and nobody else.
 ;(function()
 	local roster = { { "Old Aase", 60, "WARRIOR", true }, { "Old Bjorn", 60, "MAGE", true },
-		{ "Old Cato", 60, "MAGE", true }, { "Old Dina", 60, "WARRIOR", true } }
+		{ "Old Cato", 60, "MAGE", true }, { "Old Dina", 60, "WARRIOR", true }, { "Old Eirik", 60, "MAGE", true } }
 	local As = Client("Old Aase", "Nerdeold", { roster = roster, version = "1.11.2" })
-	local Bj = Client("Old Bjorn", "Nerdeold", { roster = roster })
-	local Ca = Client("Old Cato", "Nerdeold", { roster = roster })
-	local Di = Client("Old Dina", "Nerdeold", { roster = roster })
+	local Bj = Client("Old Bjorn", "Nerdeold", { roster = roster, version = "1.12.2" })
+	local Ca = Client("Old Cato", "Nerdeold", { roster = roster, version = "1.12.3" })
+	local Di = Client("Old Dina", "Nerdeold", { roster = roster, version = "1.12.3" })
+	local Ei = Client("Old Eirik", "Nerdeold", { roster = roster, version = "1.12.3" })
 	local Gu = Client("Old Gunn", "Nerdeold II", {})
 	As.R.IPassOn = function() return false end      -- (as 1.11, which passes nothing on:
-	As.R.BGMateOnline = function() return false end  -- neither by this nor by 1.12.2's way)
+	As.R.BGMateOnline = function() return false end  -- neither this way nor 1.12.2's)
+	Bj.R.IPassOn = Bj.R.IAmRelay                     -- (as 1.12.0-1.12.2: only as the relay)
 	Advance(30)
-	ok(Bj.R.Relay("Nerdeold") == "Old Aase", "Aase, on 1.11, is the relay")
+	ok(Ca.R.Relay("Nerdeold") == "Old Aase", "Aase, on 1.11, is the relay")
 	Di.instance = "pvp"
 	Di.Fire("PLAYER_ENTERING_WORLD")
 	Advance(3)
@@ -2313,10 +2322,22 @@ end)()
 	Gu.env.C_ChatInfo.SendChatMessage("til gammel relay", "GUILD")
 	Advance(5)
 	ok(has(Lines(Di), "til gammel relay"), "the other guild's line reaches Dina in the battleground all the same")
-	ok(ACount(Bj) == 1 and ACount(Ca) == 0, "Bjorn passes it on, the first after Aase with 1.12; Cato doesn't")
-	ok(Bj.R.VersionAtLeast("1.12.0", "1.12.0") and Bj.R.VersionAtLeast("1.13", "1.12.0") and not Bj.R.VersionAtLeast("1.11.9", "1.12.0")
-		and not Bj.R.VersionAtLeast(nil, "1.12.0") and not Bj.R.VersionAtLeast("?", "1.12.0"), "versions compared as numbers")
-	for _, c in ipairs({ As, Bj, Ca, Di, Gu }) do c.loaded = false end
+	ok(ACount(Bj) == 0 and ACount(Ca) == 1 and ACount(Ei) == 0,
+		"Cato passes it on, the first after Aase with 1.12.3 (Bjorn's 1.12.2 leaves it to the relay); Eirik doesn't")
+
+	-- Aase logs off: Bjorn, on 1.12.2, is the relay, and passes lines on himself.
+	As.loaded = false
+	Advance(200)
+	ok(Ca.R.Relay("Nerdeold") == "Old Bjorn", "Bjorn is the relay now")
+	Gu.env.C_ChatInfo.SendChatMessage("til ny relay", "GUILD")
+	Advance(5)
+	ok(ACount(Bj) == 1 and ACount(Ca) == 1 and ACount(Ei) == 0, "a relay with 1.12 passes it on itself, and nobody else")
+	ok(has(Lines(Di), "til ny relay"), "and it reaches Dina")
+	local R = Ca.R
+	ok(R.VersionAtLeast("1.12.0", "1.12.0") and R.VersionAtLeast("1.13", "1.12.0") and not R.VersionAtLeast("1.11.9", "1.12.0")
+		and R.VersionAtLeast("1.12.10", "1.12.9") and not R.VersionAtLeast(nil, "1.12.0") and not R.VersionAtLeast("?", "1.12.0"),
+		"versions compared as numbers")
+	for _, c in ipairs({ Bj, Ca, Di, Ei, Gu }) do c.loaded = false end
 end)()
 
 -- A newer Riket (1.12.3): heard from two players, the chat hears of it once a session and the
@@ -2345,7 +2366,6 @@ end)()
 	V1.ns.UI.Open(1)
 	V1.ns.UI.Refresh()
 	ok(not (V1.env.NLRiketFrame.status.text or ""):find("is out", 1, true), "not for those who have it")
-	ok(Vo.R.VersionAtLeast("1.12.10", "1.12.9"), "1.12.10 is newer than 1.12.9")
 	for _, c in ipairs({ Vo, V1, V2 }) do c.loaded = false end
 end)()
 
@@ -2434,26 +2454,31 @@ end)()
 	Advance(1)
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1,
 		"secret lines in the battleground show in the guild window, once each")
-	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma|h[" .. Dg.R.ClassName("Sec Emma", "MAGE") .. "]|h: hemmelig svar") == 1,
-		"as any other line: our guild, who wrote it (by the GUID, in the roster) in class colour")
+	local function Line(name, class, text)   -- (the sender as the game gave it in the link, its short name shown)
+		local shown = class and ("|c" .. Dg.R.ClassColor(class) .. name .. "|r") or name
+		return "|cffffd100[Nerdesecret]|r |Hplayer:" .. name .. "-CAMWOWEU5Realm2PvP|h[" .. shown .. "]|h: " .. text
+	end
+	ok(Merged(Line("Sec Emma", "MAGE", "hemmelig svar")) == 1,
+		"as any other line: our guild, who wrote it (Ambiguate drops the realm), in class colour by the GUID")
 	CO.Fill()
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1 and Merged("sikkert foer") == 1,
 		"drawn again in there: the same lines, once each")
-	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Dag|h[" .. Dg.R.ClassName("Sec Dag", "WARRIOR") .. "]|h: hemmelig fra meg") == 1,
-		"our own too, the same after drawing again")
+	ok(Merged(Line("Sec Dag", "WARRIOR", "hemmelig fra meg")) == 1, "our own too, the same after drawing again")
 	Dg.secretGuid = true
 	Em.env.C_ChatInfo.SendChatMessage("uten guid", "GUILD")
 	Advance(1)
-	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[Sec Emma-CAMWOWEU5Realm2PvP]|h: uten guid") == 1,
-		"the GUID secret too (as WoW: Forever does): still shown, with the sender as the game gave it")
+	ok(Merged(Line("Sec Emma", nil, "uten guid")) == 1,
+		"the GUID secret too (as WoW: Forever does): still shown, without class colour if the game won't tell")
 	Dg.secretKeys = true
 	Em.env.C_ChatInfo.SendChatMessage("farget uten guid", "GUILD")
 	Advance(1)
-	ok(Merged("|Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[|c" .. Dg.R.ClassColor("MAGE") .. "Sec Emma-CAMWOWEU5Realm2PvP|r]|h: farget uten guid") == 1,
-		"in class colour when the game finds the class for the secret GUID")
+	ok(Merged(Line("Sec Emma", "MAGE", "farget uten guid")) == 1, "in class colour when the game finds the class for the secret GUID")
 	CO.Fill()
-	ok(Merged("farget uten guid") == 1 and Merged("|Hplayer:Sec Emma-CAMWOWEU5Realm2PvP|h[Sec Emma-CAMWOWEU5Realm2PvP]|h: uten guid") == 1,
+	ok(Merged(Line("Sec Emma", "MAGE", "farget uten guid")) == 1 and Merged(Line("Sec Emma", nil, "uten guid")) == 1,
 		"drawn again: each as before, once")
+	local secretLink = Secrets.Secret("player:Sec Emma-CAMWOWEU5Realm2PvP")
+	CO.LinkClicked(CO.smf, secretLink, Secrets.Secret("[Sec Emma]"), "LeftButton")
+	ok(has(Dg.prints, "click that name in your normal chat window"), "clicking a secret name: it says where instead, no error")
 	Dg.secretGuid, Dg.secretKeys = nil, nil
 	local saved = false
 	for _, e in ipairs(Dg.R.db.chatLog) do if Secrets.IsSecret(e.x) or Secrets.IsSecret(e.a) then saved = true end end
@@ -2465,6 +2490,9 @@ end)()
 	Dg.Backfill()
 	Advance(1)
 	ok(Merged("hemmelig fra meg") == 1 and Merged("hemmelig svar") == 1, "out again: from the game's history, once each")
+	ok(#Dg.ns.Chat.secret == 0, "and the secret lines kept in there are let go")
+	Dg.Fire("CHAT_MSG_GUILD", Secrets.Secret("i et encounter"), Secrets.Secret("Sec Emma-CAMWOWEU5Realm2PvP"))
+	ok(#Dg.ns.Chat.secret == 0, "a secret outside a battleground (an encounter) isn't kept: the game's history has it")
 	local errors = false
 	for _, l in ipairs(Dg.R.db.log) do if l:find("error", 1, true) or l:find("couldn't", 1, true) then errors = true end end
 	ok(not errors and not has(Dg.prints, "in the guild window:"), "no errors")
