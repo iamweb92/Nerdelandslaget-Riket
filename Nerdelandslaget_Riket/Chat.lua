@@ -134,40 +134,23 @@ function Chat.ShowInChat(guild, author, text)
 	for _, f in ipairs(Chat.GuildFrames()) do pcall(f.AddMessage, f, line, r, g, b, typeIndex, access) end
 end
 
--- Our own guild's lines the game hands us as secrets (in a battleground, on WoW: Forever):
--- unreadable, so never saved or repeated, but kept for this session for the guild window,
--- which can show a secret as it is.
+-- Our own guild's lines the game hands us as secrets in a battleground (WoW: Forever hands
+-- text, sender and GUID so there): unreadable, so never saved or repeated, but kept while we
+-- are in there for the guild window, which can show a secret as it is. Out again, the game's
+-- history has them, and these go.
 Chat.secret = {}
-
--- Who has a GUID in our guild: name and class file from the roster, which has the whole name
--- (the game's own name for a GUID may be the first part only). Filled at most once a minute.
-local byGUID, byGUIDAt = {}, nil
-function Chat.ByGUID(guid)
-	if IsSecret(guid) or type(guid) ~= "string" or guid == "" then return nil end
-	local hit = byGUID[guid]
-	if hit then return hit[1], hit[2] end
-	if not (GetNumGuildMembers and GetGuildRosterInfo) or (byGUIDAt and time() - byGUIDAt < 60) then return nil end
-	byGUIDAt = time()
-	for i = 1, R.Plain((GetNumGuildMembers())) or 0 do
-		local ok, full, _, _, _, _, _, _, _, _, _, class, _, _, _, _, _, g = pcall(GetGuildRosterInfo, i)
-		local name, id = ok and R.Name(R.Plain(full)), ok and R.Plain(g)
-		if name and type(id) == "string" then byGUID[id] = { name, R.Plain(class) } end
-	end
-	hit = byGUID[guid]
-	if hit then return hit[1], hit[2] end
-	return nil
-end
+R.OnChange(function(what)
+	if what == "bg" and not R.bgSince and #Chat.secret > 0 then Chat.secret = {} end
+end)
 
 -- Our own guild's /g: kept for the window, and repeated to the other guilds by our relay.
 R.On("CHAT_MSG_GUILD", function(text, sender, ...)
 	if IsSecret(text) or IsSecret(sender) then
+		if not R.bgSince then return end   -- (in an encounter: the game's history has it)
 		local s = Chat.secret
-		local name, class = Chat.ByGUID((select(10, ...)))   -- (the GUID: the event's 12th)
-		local e = { t = time(), a = sender, x = text, n = name, c = type(class) == "string" and class or nil,
-			g = (select(10, ...)) }   -- (g: the GUID, kept as it came, secret or not)
-		s[#s + 1] = e
-		while #s > Chat.LOG_MAX do table.remove(s, 1) end
-		R.Changed("secretChat", e)
+		s[#s + 1] = { t = time(), a = sender, x = text, g = (select(10, ...)) }   -- (g: the GUID, the event's 12th)
+		if #s > Chat.LOG_MAX then table.remove(s, 1) end
+		R.Changed("secretChat", s[#s])
 		return
 	end
 	if type(text) ~= "string" or text == "" then return end
@@ -208,7 +191,7 @@ local function Take(rest, who, passedOn)
 	recent[key] = now
 	Log(guild, author, text, true)
 	Chat.ShowInChat(guild, author, text)
-	if not passedOn and R.ready and R.IPassOn() and R.BGMateOnline() then
+	if not passedOn and R.ready and R.BGMateOnline() and R.IPassOn() then   -- (the cheap question first)
 		R.Send("A;" .. rest, nil, false, "GUILD")
 	end
 end

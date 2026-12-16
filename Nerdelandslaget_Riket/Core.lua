@@ -36,8 +36,8 @@
 --   B;guild                               I am in a battleground (1.12), on GUILD: the channel
 --                                         doesn't reach in there, GUILD does. Every minute.
 --   A;guild;author;text                   a C line passed on, on GUILD, while someone of our
---                                         guild is in a battleground: by the relay, or the first
---                                         after it who has 1.12 if the relay is older (R.IPassOn)
+--                                         guild is in a battleground: by the relay, or if it is
+--                                         older than 1.12, the first after it with 1.12.3 (R.IPassOn)
 --
 -- A guild's relay is its member with Riket whose name sorts first among those heard in the last
 -- 150 seconds. Only the relay repeats its guild's /g and roster, so every line crosses once
@@ -520,9 +520,10 @@ end
 -- window's status strip; the chat hears of it once a session.
 R.newerBy = {}   -- [version] = { [name] = true }: who has a version newer than ours
 local newerCount = 0
+local myVersionKnown = R.VERSION:match("^%d+%.%d+") ~= nil
 function R.NoteVersion(name, v)
 	if type(v) ~= "string" or not v:match("^%d%d?%d?%.%d%d?%d?%.%d%d?%d?$") then return end
-	if not R.VERSION:match("^%d+%.%d+") or R.VersionAtLeast(R.VERSION, v) then return end
+	if not myVersionKnown or R.VersionAtLeast(R.VERSION, v) then return end
 	if R.newer and R.VersionAtLeast(R.newer, v) then return end
 	local by = R.newerBy[v]
 	if not by then
@@ -629,30 +630,40 @@ function R.IAmRelay()
 	return g ~= nil and R.Me() ~= nil and R.Relay(g) == R.Me()
 end
 
--- Is version v (from a hello) at least "a.b.c"? A missing or odd version counts as older.
-function R.VersionAtLeast(v, want)
-	if type(v) ~= "string" then return false end
-	local a = { v:match("^(%d+)%.(%d+)%.?(%d*)") }
-	local b = { want:match("^(%d+)%.(%d+)%.?(%d*)") }
-	if not a[1] then return false end
-	for i = 1, 3 do
-		local x, y = tonumber(a[i]) or 0, tonumber(b[i]) or 0
-		if x ~= y then return x > y end
-	end
-	return true
+-- Is version v (from a hello) at least want ("a.b.c")? A missing or odd version counts as older.
+-- (Asked for every hello and every line passed on: no tables made.)
+local function Parts(v)
+	local a, b, c = v:match("^(%d+)%.(%d+)%.?(%d*)")
+	return tonumber(a), tonumber(b), tonumber(c) or 0
 end
-R.PASSES_ON_SINCE = "1.12.0"   -- the first version that passes lines on (A) to a battleground
+function R.VersionAtLeast(v, want)
+	if type(v) ~= "string" or type(want) ~= "string" then return false end
+	local a1, a2, a3 = Parts(v)
+	if not a1 then return false end
+	local b1, b2, b3 = Parts(want)
+	if not b1 then return true end
+	if a1 ~= b1 then return a1 > b1 end
+	if a2 ~= b2 then return a2 > b2 end
+	return a3 >= b3
+end
+R.PASSES_ON_SINCE = "1.12.0"   -- the first version whose relay passes lines on (A) to a battleground
+R.TAKES_OVER_SINCE = "1.12.3"  -- the first that does it in an older relay's place (R.IPassOn)
 
 -- Do I pass the other guilds' lines on to those of us in a battleground (A)? The relay's job,
--- but a relay older than 1.12 doesn't know it, and then nobody did: so it is the member with
--- Riket who sorts first among those outside a battleground whose version does.
+-- if it has 1.12. A relay older than that doesn't know it, and then nobody did (1.12.0-1.12.2
+-- leave it to the relay): so then it is the first after it, outside a battleground, with
+-- 1.12.3 or later. Exactly one, as long as everyone hears the same hellos.
 function R.IPassOn()
 	local g, me = R.MyGuild(), R.Me()
 	if not g or not me or R.InBG() then return false end
+	local relay = R.Relay(g)
+	if relay == me then return true end
+	local rp = relay and R.peers[relay]
+	if rp and R.VersionAtLeast(rp.version, R.PASSES_ON_SINCE) then return false end
 	local now = time()
 	for name, p in pairs(R.peers) do
-		if p.guild == g and name < me and now - p.t <= R.PEER_FOR and not R.InBGNow(name)
-			and R.VersionAtLeast(p.version, R.PASSES_ON_SINCE) then return false end
+		if name < me and p.guild == g and now - p.t <= R.PEER_FOR
+			and R.VersionAtLeast(p.version, R.TAKES_OVER_SINCE) and not R.InBGNow(name) then return false end
 	end
 	return true
 end

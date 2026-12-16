@@ -467,7 +467,7 @@ local function Status()
 	local avg = M.AverageLevel()
 	if avg then text = text .. ("\nAverage level: %.1f"):format(avg) end
 	if R.newer then   -- (a newer Riket, heard from two players at least: R.NoteVersion)
-		text = text .. (avg and "     " or "\n") .. ("|cffffd100Riket %s is out (you have %s): update it in the CurseForge app|r"):format(R.newer, R.VERSION)
+		text = text .. (avg and "     " or "\n") .. ("|cffffd100Riket %s is out (you have %s)|r"):format(R.newer, R.VERSION)
 	end
 	frame.status:SetText(text)
 end
@@ -2324,46 +2324,44 @@ end
 -- a plain class file, if the game lets us get there: GetPlayerInfoByGUID takes the secret and
 -- gives the class, and that class's colour is found in RAID_CLASS_COLORS, whose key we then
 -- know. Nil when any step is refused.
+local function FindClass(guid)
+	local _, class = GetPlayerInfoByGUID(guid)
+	local color = RAID_CLASS_COLORS[class]
+	if not color and C_ClassColor and C_ClassColor.GetClassColor then color = C_ClassColor.GetClassColor(class) end
+	if type(color) ~= "table" then return nil end
+	for k, v in pairs(RAID_CLASS_COLORS) do
+		if v == color or (v.r == color.r and v.g == color.g and v.b == color.b) then return k end
+	end
+end
 local function SecretClass(guid)
 	if type(GetPlayerInfoByGUID) ~= "function" or type(RAID_CLASS_COLORS) ~= "table" then return nil end
-	local ok, file = pcall(function()
-		local _, class = GetPlayerInfoByGUID(guid)
-		local color = RAID_CLASS_COLORS[class]
-		if not color and C_ClassColor and C_ClassColor.GetClassColor then color = C_ClassColor.GetClassColor(class) end
-		if type(color) ~= "table" then return nil end
-		for k, v in pairs(RAID_CLASS_COLORS) do
-			if v == color or (v.r == color.r and v.g == color.g and v.b == color.b) then return k end
-		end
-	end)
+	local ok, file = pcall(FindClass, guid)
 	if ok and type(file) == "string" then return file end
 	return nil
 end
 
--- One of our guild's lines the game handed as secrets (Chat.secret): the text shown as it is,
--- joined only with .., which a secret allows. Who wrote it comes from the GUID when the game
--- leaves that readable (e.n, e.c: then it looks like any other line). Else the sender as the
--- game gave it, secret (Ambiguate, the game's, drops a realm if it can), in class colour when
--- SecretClass gets there. If even joining is refused, the text alone.
+-- A secret line put together: only .. (which a secret allows), never a test of its truth.
+local function JoinSecret(head, sender, name, color, text)
+	if color then name = "|c" .. color .. name .. "|r" end
+	return head .. "|Hplayer:" .. sender .. "|h[" .. name .. "]|h: " .. text
+end
+
+-- One of our guild's lines the game handed as secrets (Chat.secret), as the others look: our
+-- guild, the sender as the game gave it (Ambiguate, the game's, drops a realm if it can), in
+-- class colour when SecretClass gets there, and the text as it is. What is learnt of the
+-- sender is kept with the line (plain flags say so: a secret is never compared). If even
+-- joining is refused, the text alone.
 function CO.SecretText(e)
-	local head = Stamp(e.t) .. Tag(R.MyGuild())
-	if e.n then
-		local class = e.c or ClassOf(e.n)
-		head = head .. "|Hplayer:" .. e.n .. "|h[" .. (class and R.ClassName(e.n, class) or e.n) .. "]|h: "
-		local ok, line = pcall(function() return head .. e.x end)
-		if ok then return line end
-		return e.x
+	if not e.known then
+		e.known = true
+		e.cf = SecretClass(e.g) or false
+		e.name = e.a
+		if type(Ambiguate) == "function" then
+			local ok, n = pcall(Ambiguate, e.a, "guild")
+			if ok and (R.IsSecret(n) or type(n) == "string") then e.name = n end
+		end
 	end
-	if e.cf == nil then e.cf = SecretClass(e.g) or false end   -- (once a line)
-	local name = e.a
-	if type(Ambiguate) == "function" then
-		local ok, n = pcall(Ambiguate, name, "guild")
-		if ok and (R.IsSecret(n) or type(n) == "string") then name = n end   -- (no == on a secret)
-	end
-	local ok, line = pcall(function()
-		local shown = name   -- (if, not and/or: a secret's truth is never asked)
-		if e.cf then shown = "|c" .. R.ClassColor(e.cf) .. name .. "|r" end
-		return head .. "|Hplayer:" .. e.a .. "|h[" .. shown .. "]|h: " .. e.x
-	end)
+	local ok, line = pcall(JoinSecret, Stamp(e.t) .. Tag(R.MyGuild()), e.a, e.name, e.cf and R.ClassColor(e.cf), e.x)
 	if ok then return line end
 	return e.x
 end
@@ -2442,6 +2440,11 @@ end
 local SAFE_LINKS = { item = true, spell = true, enchant = true, quest = true, player = true, BNplayer = true,
 	currency = true, keystone = true, battlepet = true, battlePetAbil = true, unit = true, instancelock = true }
 function CO.LinkClicked(smf, link, text, button)
+	-- A name in one of our guild's lines from a battleground is a secret: it can't be read here.
+	if R.IsSecret(link) or R.IsSecret(text) then
+		R.Print("click that name in your normal chat window: the game hides it from addons in a battleground.")
+		return
+	end
 	local kind = type(link) == "string" and link:match("^([^:]+)")
 	if SAFE_LINKS[kind] then
 		if SetItemRef then pcall(SetItemRef, link, text, button, smf) end
@@ -2498,8 +2501,10 @@ function CO.Fill()
 			lines[#lines + 1] = { t = e.t, guild = e.g, name = e.a, text = e.x, class = ClassOf(e.a), raw = e.p, i = #lines + 1 }
 		end
 	end
-	for _, e in ipairs(since and Chat.secret or {}) do   -- (and those the game handed as secrets in there)
-		if e.t >= since then lines[#lines + 1] = { t = e.t, secret = e, i = #lines + 1 } end
+	if since then   -- (and those the game handed as secrets in there)
+		for _, e in ipairs(Chat.secret) do
+			if e.t >= since then lines[#lines + 1] = { t = e.t, secret = e, i = #lines + 1 } end
+		end
 	end
 	table.sort(lines, function(a, b)
 		if a.t ~= b.t then return a.t < b.t end
