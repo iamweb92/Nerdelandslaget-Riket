@@ -153,6 +153,21 @@ function M.Offline()
 	return offList
 end
 
+-- The average level of every guild's members, online or last online within OFFLINE_DAYS (the
+-- same rule for every guild: the others' lists send no one away longer), and how many that is.
+-- Nil while no one's level is known.
+function M.AverageLevel()
+	if not R.db then return nil, 0 end
+	local limit = time() - M.OFFLINE_DAYS * DAY
+	local sum, n = 0, 0
+	for _, k in pairs(R.db.roster) do
+		local l = type(k) == "table" and k.g and k.s and k.s >= limit and tonumber(k.l)
+		if l and l >= 1 then sum, n = sum + l, n + 1 end
+	end
+	if n == 0 then return nil, 0 end
+	return sum / n, n
+end
+
 -- Days since a roster member was last online, or nil if the game doesn't say.
 local function DaysOffline(i)
 	if not GetGuildRosterLastOnline then return nil end

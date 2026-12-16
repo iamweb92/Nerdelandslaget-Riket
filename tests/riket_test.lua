@@ -777,6 +777,30 @@ end
 ok(fN >= 4 and fN <= 8 and fOK, "who is offline goes in a few messages under 250 bytes, not every minute (" .. fN .. ")")
 ok(A.R.db.roster["Asleep Number07"] and A.R.db.roster["Asleep Number07"].g == "Nerdelandslaget II", "kept in the saved data, for the next login")
 ok(not has(A.sent, "Gone Gunnar"), "someone away over 30 days isn't sent")
+
+-- The average level: every guild's members, online or offline within 30 days, nobody else.
+do
+	local AM = A.ns.Members
+	local sum, n, guilds = 0, 0, {}
+	local function Add(name, g, l) if l and l >= 1 then sum, n, guilds[g] = sum + l, n + 1, true end end
+	for g, e in pairs(AM.guilds) do for _, m in ipairs(e.list) do Add(m.name, g, m.level) end end
+	for _, m in ipairs(AM.Offline()) do Add(m.name, m.guild, m.level) end
+	local avg, count = AM.AverageLevel()
+	ok(guilds["Nerdelandslaget"] and guilds["Nerdelandslaget II"] and count == n and avg and math.abs(avg - sum / n) < 1e-9,
+		"the average level counts both guilds' members, online and offline (" .. tostring(avg) .. " of " .. tostring(count) .. ", " .. (sum / n) .. " of " .. n .. ")")
+	local db = A.R.db.roster
+	local keep = db["Zero Level"]
+	db["Zero Level"] = { g = "Nerdelandslaget II", l = 0, s = now }
+	db["Long Gone"] = { g = "Nerdelandslaget III", l = 1, s = now - 31 * 86400 }
+	db["Far Guild"] = { g = "Nerdelandslaget III", l = 60, s = now - 86400 }
+	local avg2, count2 = AM.AverageLevel()
+	ok(count2 == n + 1 and math.abs(avg2 - (sum + 60) / (n + 1)) < 1e-9,
+		"a guild nobody is online in still counts; level 0 and away over 30 days don't")
+	db["Zero Level"], db["Long Gone"], db["Far Guild"] = keep, nil, nil
+	A.R.db.roster, db = {}, A.R.db.roster
+	ok(AM.AverageLevel() == nil, "no average before anyone's level is known")
+	A.R.db.roster = db
+end
 A.R.db.roster["Ancient One"] = { g = "Nerdelandslaget II", l = 10, c = "MAGE", s = now - 31 * 86400 }
 ok(not OffNames(A)["Ancient One"], "someone away over 30 days isn't shown")
 A.ns.Members.Prune()
@@ -909,6 +933,11 @@ ok(tM.checked and not tP.checked and host.ChatTab.checked == false, "Members mar
 ok(not Cc.env.NLRiketFrameTab1, "no window of its own any more")
 ok(panel.credit.text:find("Made by Neophyte", 1, true) and panel.credit.text:find("v" .. tocVersion, 1, true), "the credit with the version: " .. tostring(panel.credit.text))
 ok(panel.status.text and panel.status.text:find("Nerdelandslaget II", 1, true) and panel.status.text:find("60 of 89 online", 1, true), "the status strip shows who is online: " .. tostring(panel.status.text))
+do
+	local avg = Cc.ns.Members.AverageLevel()
+	ok(avg and panel.status.text:find(("\nAverage level: %.1f"):format(avg), 1, true),
+		"and under it every guild's average level: " .. tostring(panel.status.text))
+end
 
 -- Members.
 local mp = Cc.ns.UI.pages[1]

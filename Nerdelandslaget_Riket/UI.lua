@@ -463,7 +463,10 @@ local function Status()
 	end
 	if R.ready and not R.ChannelID() then parts[#parts + 1] = "|cffff8040No shared channel: only your own guild|r" end
 	if not R.Discord() then parts[#parts + 1] = "|cffff8040Riket is off until you set your Discord name|r" end
-	frame.status:SetText(table.concat(parts, "     "))
+	local text = table.concat(parts, "     ")
+	local avg = M.AverageLevel()
+	if avg then text = text .. ("\nAverage level: %.1f"):format(avg) end
+	frame.status:SetText(text)
 end
 
 local function Select(i)
