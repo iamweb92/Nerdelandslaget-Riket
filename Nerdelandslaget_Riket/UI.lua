@@ -2294,19 +2294,40 @@ end
 
 local function ClassOf(name) return M.ClassOf(name) end
 
+-- The chat's own time stamp for time t, when the player has them on.
+local function Stamp(t)
+	if CHAT_TIMESTAMP_FORMAT and BetterDate and t then
+		local ok, s = pcall(BetterDate, CHAT_TIMESTAMP_FORMAT, math.floor(t))
+		if ok and type(s) == "string" then return s end
+	end
+	return ""
+end
+
 -- "[Name]: text" for our guild, "[Guild] [Name]: text" for the others, with the chat's own
 -- time stamps when the player has them on. raw: text from the game itself (its guild chat
 -- history), shown as the game gives it: on Forever that is a protected code the game draws as
 -- the message. Text from other players' addons is always made safe first.
 function CO.Text(guild, name, text, class, t, raw)
 	local who = "|Hplayer:" .. name .. "|h[" .. (class and R.ClassName(name, class) or name) .. "]|h"
-	local stamp = ""
-	if CHAT_TIMESTAMP_FORMAT and BetterDate and t then
-		local ok, s = pcall(BetterDate, CHAT_TIMESTAMP_FORMAT, math.floor(t))
-		if ok and type(s) == "string" then stamp = s end
-	end
+	local stamp = Stamp(t)
 	local tag = (guild and guild ~= R.MyGuild()) and ("|cffffd100[" .. Chat.Short(guild) .. "]|r ") or ""
 	return stamp .. tag .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
+end
+
+-- One of our guild's lines the game handed as secrets (Chat.secret): shown as they are, as
+-- the game's own chat shows them. A secret may only be joined with .., never read, so the name
+-- has no class colour, and Ambiguate (the game's, which takes secrets) drops a realm if it can.
+-- If even joining is refused, the text alone.
+function CO.SecretText(e)
+	local stamp = Stamp(e.t)
+	local name = e.a
+	if type(Ambiguate) == "function" then
+		local ok, n = pcall(Ambiguate, name, "guild")
+		if ok and (R.IsSecret(n) or type(n) == "string") then name = n end   -- (no == on a secret)
+	end
+	local ok, line = pcall(function() return stamp .. "|Hplayer:" .. e.a .. "|h[" .. name .. "]|h: " .. e.x end)
+	if ok then return line end
+	return e.x
 end
 
 -- One of the game's guild chat messages as a line, or nil (deleted, or a secret in an encounter).
@@ -2439,6 +2460,9 @@ function CO.Fill()
 			lines[#lines + 1] = { t = e.t, guild = e.g, name = e.a, text = e.x, class = ClassOf(e.a), raw = e.p, i = #lines + 1 }
 		end
 	end
+	for _, e in ipairs(since and Chat.secret or {}) do   -- (and those the game handed as secrets in there)
+		if e.t >= since then lines[#lines + 1] = { t = e.t, secret = e, i = #lines + 1 } end
+	end
 	table.sort(lines, function(a, b)
 		if a.t ~= b.t then return a.t < b.t end
 		return a.i < b.i
@@ -2446,7 +2470,8 @@ function CO.Fill()
 	local r, g, b = Chat.Color()
 	for k = math.max(1, #lines - 499), #lines do
 		local l = lines[k]
-		smf:AddMessage(CO.Text(l.guild, l.name, l.text, l.class, l.t, l.raw), r, g, b)
+		if l.secret then smf:AddMessage(CO.SecretText(l.secret), r, g, b)   -- (a secret is never tested, so not in and/or)
+		else smf:AddMessage(CO.Text(l.guild, l.name, l.text, l.class, l.t, l.raw), r, g, b) end
 	end
 end
 
@@ -2458,6 +2483,13 @@ function CO.Add(e)
 	if not e.o and CO.clubMode and not R.bgSince then return end
 	local r, g, b = Chat.Color()
 	CO.smf:AddMessage(CO.Text(e.g, e.a, e.x, ClassOf(e.a), e.t, e.p), r, g, b)
+end
+
+-- A secret line of our guild as it comes, in a battleground (where it is our only source).
+function CO.AddSecret(e)
+	if not (CO.box and CO.box:IsShown() and R.bgSince) then return end
+	local r, g, b = Chat.Color()
+	CO.smf:AddMessage(CO.SecretText(e), r, g, b)
 end
 
 R.On("CLUB_MESSAGE_ADDED", function(clubId, streamId, messageId)
@@ -2506,6 +2538,7 @@ R.OnChange(function(what, e)
 	end
 	if what == "needsDiscord" then UI.AskDiscord() end
 	if what == "chat" and e then Safe("merge the guild chat", CO.Add, e) end
+	if what == "secretChat" and e then Safe("merge the guild chat", CO.AddSecret, e) end
 	if what == "bg" and CO.box and CO.box:IsShown() then Safe("merge the guild chat", CO.Fill) end   -- (in or out: the other source)
 	if not frame or not frame:IsShown() then return end
 	if REDRAWN[what] then UI.Soon(what) end

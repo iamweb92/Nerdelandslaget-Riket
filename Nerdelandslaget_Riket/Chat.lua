@@ -2,8 +2,8 @@
 -- the others (C), and every client shows the other guilds' lines in the chat windows that show
 -- its own guild chat, in guild chat colour, as "[Guild] [Name]: text". The window keeps the
 -- last lines of all of them.
--- A line the game hands us as a secret (in an encounter, under Midnight's rules) can't be read,
--- so it isn't repeated.
+-- A line the game hands us as a secret (in an encounter or a battleground, under Midnight's
+-- rules) can't be read, so it isn't saved or repeated; the guild window still shows it.
 
 local ADDON_NAME, ns = ...
 local R = ns.R
@@ -134,9 +134,22 @@ function Chat.ShowInChat(guild, author, text)
 	for _, f in ipairs(Chat.GuildFrames()) do pcall(f.AddMessage, f, line, r, g, b, typeIndex, access) end
 end
 
+-- Our own guild's lines the game hands us as secrets (in a battleground, on WoW: Forever):
+-- unreadable, so never saved or repeated, but kept for this session for the guild window,
+-- which can show a secret as it is.
+Chat.secret = {}
+
 -- Our own guild's /g: kept for the window, and repeated to the other guilds by our relay.
 R.On("CHAT_MSG_GUILD", function(text, sender)
-	if IsSecret(text) or IsSecret(sender) or type(text) ~= "string" or text == "" then return end
+	if IsSecret(text) or IsSecret(sender) then
+		local s = Chat.secret
+		local e = { t = time(), a = sender, x = text }
+		s[#s + 1] = e
+		while #s > Chat.LOG_MAX do table.remove(s, 1) end
+		R.Changed("secretChat", e)
+		return
+	end
+	if type(text) ~= "string" or text == "" then return end
 	local guild = R.MyGuild()
 	local author = R.Name(sender)
 	if not guild or not author or not R.db then return end
