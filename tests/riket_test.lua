@@ -2383,6 +2383,37 @@ end)()
 	for _, c in ipairs({ Vo, V1, V2 }) do c.loaded = false end
 end)()
 
+-- In a battleground (1.12.3) nothing from the channel reaches us: the other guilds stay as they
+-- were when we went in, and the status strip says so. Out again, what wasn't heard since goes.
+;(function()
+	local Fa = Client("Frys Alfa", "Nerdefrys", {})
+	local Fb = Client("Frys Beta", "Nerdefrys II", { roster = { { "Frys Beta", 60, "MAGE", true }, { "Frys Gamma", 42, "WARRIOR", true } } })
+	Advance(90)
+	local M = Fa.ns.Members
+	local function Listed() for _, g in ipairs(Fa.R.Guilds()) do if g == "Nerdefrys II" then return true end end return false end
+	ok(M.Get("Nerdefrys II") ~= nil and Listed(), "(the other guild's list has come)")
+	Fa.instance = "pvp"
+	Fa.Fire("PLAYER_ENTERING_WORLD")
+	Advance(600)
+	ok(M.Get("Nerdefrys II") ~= nil and Listed(), "in a battleground, long after: the other guild is still there, as when we went in")
+	local _, per = Fa.R.RiketOnline()
+	ok(per["Nerdefrys II"] == 1 and M.IsOnline("Frys Gamma"), "with its players with Riket, and its members online as then")
+	ok(not Fa.R.OtherGuildOnline(), "(what decides who sends goes by what is heard, not by what is shown)")
+	Fa.ns.UI.Open(1)
+	Fa.ns.UI.Refresh()
+	local status = Fa.env.NLRiketFrame.status.text or ""
+	ok(status:find("Nerdefrys II", 1, true) and status:find("In a battleground: the other guilds as when you went in", 1, true),
+		"the status strip shows it, and says why: " .. status)
+	Fb.loaded = false   -- (Beta logs off meanwhile)
+	Fa.instance = nil
+	Fa.Fire("PLAYER_ENTERING_WORLD")
+	Advance(1)
+	ok(M.Get("Nerdefrys II") == nil and not Listed() and not M.IsOnline("Frys Gamma"), "out again: what was kept goes, as nothing was heard since")
+	Fa.ns.UI.Refresh()
+	ok(not (Fa.env.NLRiketFrame.status.text or ""):find("In a battleground", 1, true), "and the status strip no longer says so")
+	Fa.loaded = false
+end)()
+
 -- The guild window's chat in a battleground (1.12.1): the game doesn't keep its guild chat
 -- history up in there, so our own guild's lines come from the guild chat itself; once out, from
 -- the history again. Each line once, all the way.
