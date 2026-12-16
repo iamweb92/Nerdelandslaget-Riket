@@ -2303,29 +2303,40 @@ local function Stamp(t)
 	return ""
 end
 
--- "[Name]: text" for our guild, "[Guild] [Name]: text" for the others, with the chat's own
--- time stamps when the player has them on. raw: text from the game itself (its guild chat
--- history), shown as the game gives it: on Forever that is a protected code the game draws as
--- the message. Text from other players' addons is always made safe first.
-function CO.Text(guild, name, text, class, t, raw)
-	local who = "|Hplayer:" .. name .. "|h[" .. (class and R.ClassName(name, class) or name) .. "]|h"
-	local stamp = Stamp(t)
-	local tag = (guild and guild ~= R.MyGuild()) and ("|cffffd100[" .. Chat.Short(guild) .. "]|r ") or ""
-	return stamp .. tag .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
+-- The guild in front of a line, ours too (1.12.3): "[Guild] ".
+local function Tag(guild)
+	return guild and ("|cffffd100[" .. Chat.Short(guild) .. "]|r ") or ""
 end
 
--- One of our guild's lines the game handed as secrets (Chat.secret): shown as they are, as
--- the game's own chat shows them. A secret may only be joined with .., never read, so the name
--- has no class colour, and Ambiguate (the game's, which takes secrets) drops a realm if it can.
+-- "[Guild] [Name]: text", every guild's ours too, with the chat's own time stamps when the
+-- player has them on. raw: text from the game itself (its guild chat history), shown as the
+-- game gives it: on Forever that is a protected code the game draws as the message. Text from
+-- other players' addons is always made safe first.
+function CO.Text(guild, name, text, class, t, raw)
+	local who = "|Hplayer:" .. name .. "|h[" .. (class and R.ClassName(name, class) or name) .. "]|h"
+	return Stamp(t) .. Tag(guild) .. who .. ": " .. (raw and tostring(text) or Chat.SafeText(text))
+end
+
+-- One of our guild's lines the game handed as secrets (Chat.secret): the text shown as it is,
+-- joined only with .., which a secret allows. Who wrote it comes from the GUID when the game
+-- leaves that readable (e.n, e.c: then it looks like any other line); else the sender as the
+-- game gave it, secret, with no class colour (Ambiguate, the game's, drops a realm if it can).
 -- If even joining is refused, the text alone.
 function CO.SecretText(e)
-	local stamp = Stamp(e.t)
+	local head = Stamp(e.t) .. Tag(R.MyGuild())
+	if e.n then
+		local class = e.c or ClassOf(e.n)
+		head = head .. "|Hplayer:" .. e.n .. "|h[" .. (class and R.ClassName(e.n, class) or e.n) .. "]|h: "
+		local ok, line = pcall(function() return head .. e.x end)
+		if ok then return line end
+		return e.x
+	end
 	local name = e.a
 	if type(Ambiguate) == "function" then
 		local ok, n = pcall(Ambiguate, name, "guild")
 		if ok and (R.IsSecret(n) or type(n) == "string") then name = n end   -- (no == on a secret)
 	end
-	local ok, line = pcall(function() return stamp .. "|Hplayer:" .. e.a .. "|h[" .. name .. "]|h: " .. e.x end)
+	local ok, line = pcall(function() return head .. "|Hplayer:" .. e.a .. "|h[" .. name .. "]|h: " .. e.x end)
 	if ok then return line end
 	return e.x
 end
