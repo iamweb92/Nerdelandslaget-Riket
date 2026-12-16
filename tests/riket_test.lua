@@ -305,8 +305,9 @@ local function Client(name, guild, opts)
 		return unpack(out)
 	end
 	local roster = opts.roster or { { name, 60, "WARRIOR", true } }
-	-- The game's class for a GUID: a secret one gives a secret class. RAID_CLASS_COLORS takes a
-	-- secret key only when c.secretKeys says so (whether the game does is what Riket tries).
+	-- The game's class for a GUID: a secret one gives a secret class. As in the game, a table
+	-- can't be asked with a secret key, but C_ClassColor and C_ColorUtil take secrets (and give
+	-- secrets back).
 	env.GetPlayerInfoByGUID = function(g)
 		local who = tostring(Secrets.Unsecret(g)):match("^Player%-1%-(.+)$")
 		for _, r in ipairs(roster) do
@@ -317,8 +318,21 @@ local function Client(name, guild, opts)
 		end
 	end
 	setmetatable(env.RAID_CLASS_COLORS, { __index = function(t, k)
-		if c.secretKeys and Secrets.IsSecret(k) then return rawget(t, Secrets.Unsecret(k)) end
+		if Secrets.IsSecret(k) then error("attempted to index a table that cannot be indexed with secret keys", 2) end
 	end })
+	env.C_ClassColor = { GetClassColor = function(class)
+		assert(class ~= nil, "className")
+		local base = rawget(env.RAID_CLASS_COLORS, Secrets.Unsecret(class))
+		if not base or not Secrets.IsSecret(class) then return base end
+		return { r = Secrets.Secret(base.r), g = Secrets.Secret(base.g), b = Secrets.Secret(base.b) }
+	end }
+	env.C_ColorUtil = { WrapTextInColor = function(text, color)
+		assert(type(color) == "table", "color")
+		local r, g, b = Secrets.Unsecret(color.r), Secrets.Unsecret(color.g), Secrets.Unsecret(color.b)
+		local s = string.format("|cff%02x%02x%02x", r * 255, g * 255, b * 255) .. Secrets.Unsecret(text) .. "|r"
+		if Secrets.IsSecret(text) or Secrets.IsSecret(color.r) then return Secrets.Secret(s) end
+		return s
+	end }
 	-- The game's Ambiguate takes a secret and gives one back: "Name-Realm" to "Name" in the guild.
 	env.Ambiguate = function(n)
 		local s = tostring(Secrets.Unsecret(n)):match("^([^%-]+)") or Secrets.Unsecret(n)
@@ -2465,21 +2479,20 @@ end)()
 		"drawn again in there: the same lines, once each")
 	ok(Merged(Line("Sec Dag", "WARRIOR", "hemmelig fra meg")) == 1, "our own too, the same after drawing again")
 	Dg.secretGuid = true
-	Em.env.C_ChatInfo.SendChatMessage("uten guid", "GUILD")
+	Em.env.C_ChatInfo.SendChatMessage("med skjult guid", "GUILD")
 	Advance(1)
-	ok(Merged(Line("Sec Emma", nil, "uten guid")) == 1,
-		"the GUID secret too (as WoW: Forever does): still shown, without class colour if the game won't tell")
-	Dg.secretKeys = true
-	Em.env.C_ChatInfo.SendChatMessage("farget uten guid", "GUILD")
-	Advance(1)
-	ok(Merged(Line("Sec Emma", "MAGE", "farget uten guid")) == 1, "in class colour when the game finds the class for the secret GUID")
+	ok(Merged(Line("Sec Emma", "MAGE", "med skjult guid")) == 1,
+		"the GUID secret too (as WoW: Forever does): in class colour all the same, through the game's own calls")
+	Dg.Fire("CHAT_MSG_GUILD", Secrets.Secret("hvem er jeg"), Secrets.Secret("Ukjent Person-CAMWOWEU5Realm2PvP"),
+		"", "", "", "", 0, 0, "", 0, 99, Secrets.Secret("Player-1-Ukjent Person"))
+	ok(Merged("|cffffd100[Nerdesecret]|r |Hplayer:Ukjent Person-CAMWOWEU5Realm2PvP|h[Ukjent Person]|h: hvem er jeg") == 1,
+		"someone the game knows no class for: the name as it is, no error")
 	CO.Fill()
-	ok(Merged(Line("Sec Emma", "MAGE", "farget uten guid")) == 1 and Merged(Line("Sec Emma", nil, "uten guid")) == 1,
-		"drawn again: each as before, once")
+	ok(Merged(Line("Sec Emma", "MAGE", "med skjult guid")) == 1 and Merged("hvem er jeg") == 1, "drawn again: each as before, once")
 	local secretLink = Secrets.Secret("player:Sec Emma-CAMWOWEU5Realm2PvP")
 	CO.LinkClicked(CO.smf, secretLink, Secrets.Secret("[Sec Emma]"), "LeftButton")
 	ok(has(Dg.prints, "click that name in your normal chat window"), "clicking a secret name: it says where instead, no error")
-	Dg.secretGuid, Dg.secretKeys = nil, nil
+	Dg.secretGuid = nil
 	local saved = false
 	for _, e in ipairs(Dg.R.db.chatLog) do if Secrets.IsSecret(e.x) or Secrets.IsSecret(e.a) then saved = true end end
 	ok(not saved, "secrets are never put in the saved chat log")
