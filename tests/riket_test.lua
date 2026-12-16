@@ -2319,6 +2319,36 @@ end)()
 	for _, c in ipairs({ As, Bj, Ca, Di, Gu }) do c.loaded = false end
 end)()
 
+-- A newer Riket (1.12.3): heard from two players, the chat hears of it once a session and the
+-- status strip shows it; one player alone, or a made-up version from one, says nothing.
+;(function()
+	-- (Olav has this version, as every other client here; Nina and Per a later one)
+	local Vo = Client("Ver Olav", "Nerdever", {})
+	local V1 = Client("Ver Nina", "Nerdever", { version = "50.0.0" })
+	Advance(70)
+	local function Told(c) local k = 0 for _, l in ipairs(c.prints) do if l:find("a newer Riket is out", 1, true) then k = k + 1 end end return k end
+	ok(Told(Vo) == 0 and Vo.R.newer == nil, "one player with a newer version isn't enough")
+	Vo.Fire("CHAT_MSG_ADDON", "NLRIKET1", "H;Nerdever;50.1.0;", "CHANNEL", "Ver Faker-X")
+	ok(Told(Vo) == 0 and Vo.R.newer == nil, "nor a made-up version from one more")
+	local V2 = Client("Ver Per", "Nerdever", { version = "50.0.0" })
+	Advance(70)
+	local mine = Vo.R.VERSION
+	ok(Told(Vo) == 1 and Vo.R.newer == "50.0.0" and has(Vo.prints, "(50.0.0, you have " .. mine .. ")"),
+		"two players have it: the chat hears of it, with both versions")
+	Advance(200)
+	ok(Told(Vo) == 1, "once a session, not with every hello")
+	ok(Told(V1) == 0 and Told(V2) == 0 and V1.R.newer == nil, "those who have it hear nothing")
+	Vo.ns.UI.Open(1)
+	Vo.ns.UI.Refresh()
+	local status = Vo.env.NLRiketFrame.status.text or ""
+	ok(status:find("Riket 50.0.0 is out (you have " .. mine .. ")", 1, true), "and the guild window's status strip shows it: " .. status)
+	V1.ns.UI.Open(1)
+	V1.ns.UI.Refresh()
+	ok(not (V1.env.NLRiketFrame.status.text or ""):find("is out", 1, true), "not for those who have it")
+	ok(Vo.R.VersionAtLeast("1.12.10", "1.12.9"), "1.12.10 is newer than 1.12.9")
+	for _, c in ipairs({ Vo, V1, V2 }) do c.loaded = false end
+end)()
+
 -- The guild window's chat in a battleground (1.12.1): the game doesn't keep its guild chat
 -- history up in there, so our own guild's lines come from the guild chat itself; once out, from
 -- the history again. Each line once, all the way.
